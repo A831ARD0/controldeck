@@ -43,6 +43,22 @@ test('Mac: abrir apps y URLs con argumentos separados', async () => {
   assert.deepEqual(calls[1], { cmd: 'open', args: ['https://example.com/'] });
 });
 
+test('Mac: silenciar el micrófono recuerda su nivel y da errores claros', async () => {
+  const calls = [];
+  let reply = [null, JSON.stringify({ volume: 40, muted: false, micMuted: false, micLevel: 62 })];
+  const d = createMacDriver({ execFile: (cmd, args, opts, cb) => { calls.push(args); cb(reply[0], reply[1], reply[2] ?? ''); } });
+  assert.deepEqual(await d.audio(), { volume: 40, muted: false, micMuted: false });
+  await d.media('micmute');
+  await d.media('micmute', false);
+  assert.equal(calls[1][3], _scripts.AUDIO_JXA);
+  assert.deepEqual(calls[1].slice(4), ['toggle', '75']);
+  assert.deepEqual(calls[2].slice(4), ['false', '62']);
+  await d.media('mute', true);
+  assert.deepEqual(calls[3].slice(2), ['mute', 'true']);
+  reply = [new Error('x'), '', 'execution error: Error: Error: Esta Mac no tiene micrófono (-2700)\n'];
+  await assert.rejects(d.media('micmute'), { message: 'Esta Mac no tiene micrófono' });
+});
+
 test('Mac: lectura de app al frente e inactividad', () => {
   assert.equal(parseLsappinfoName('"LSDisplayName"="Safari"\n'), 'Safari');
   assert.equal(parseLsappinfoName(''), '');
@@ -83,6 +99,11 @@ test('Windows: el ayudante recibe JSON por línea y responde por id', async () =
   assert.equal(await d.idleMs(), 1234);
   await assert.rejects(d.text('falla'), /bloqueado/);
   await d.media('playpause');
+  const playpause = seen.at(-1);
+  await d.media('micmute');
+  assert.deepEqual(seen.at(-1), { op: 'setmute', mic: true, value: null, id: 6 });
+  await d.media('mute', true);
+  assert.deepEqual(seen.at(-1), { op: 'setmute', mic: false, value: true, id: 7 });
   assert.deepEqual(seen[0], { op: 'combo', mods: [0x5b], key: 0x44, extended: false, id: 1 });
-  assert.deepEqual(seen.at(-1), { op: 'combo', mods: [], key: 0xb3, extended: true, id: 5 });
+  assert.deepEqual(playpause, { op: 'combo', mods: [], key: 0xb3, extended: true, id: 5 });
 });

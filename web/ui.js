@@ -73,10 +73,29 @@ export function confirmModal(message, { title = '¿Seguro?', okText = 'Sí, cont
   });
 }
 
-export function toast(message, isError = false) {
-  const el = h('div', { class: isError ? 'toast err' : 'toast', role: 'status' }, icon(isError ? 'close' : 'check', { size: 16, stroke: 2.4 }), h('span', {}, message));
+// Pregunta con respuesta escrita. Devuelve el texto, o false si se cancela.
+export function askText(message, { title = 'Pregunta' } = {}) {
+  return new Promise((resolve) => {
+    let answered = false;
+    const input = h('input', { type: 'text', maxlength: '500', enterkeyhint: 'go', 'aria-label': message });
+    const answer = (v) => { if (v === '') return input.focus(); answered = true; resolve(v); return m.close(); };
+    input.addEventListener('keydown', (e) => { if (e.key === 'Enter') answer(input.value.trim()); });
+    const m = openSheet([
+      field(message, input),
+      h('div', { class: 'actions' },
+        h('button', { class: 'btn ghost', onclick: () => answer(false) }, 'Cancelar'),
+        h('button', { class: 'btn primary', onclick: () => answer(input.value.trim()) }, 'Continuar')),
+    ], { title, center: true, onClose: () => { if (!answered) resolve(false); } });
+    setTimeout(() => input.focus(), 50);
+  });
+}
+
+// action: { label, run } agrega un botón al aviso (por ejemplo, Deshacer).
+export function toast(message, isError = false, action = null) {
+  const el = h('div', { class: isError ? 'toast err' : 'toast', role: 'status' }, icon(isError ? 'close' : 'check', { size: 16, stroke: 2.4 }), h('span', {}, message),
+    action ? h('button', { class: 'toast-btn', onclick: () => { el.remove(); action.run(); } }, action.label) : null);
   document.getElementById('toasts').append(el);
-  setTimeout(() => { el.classList.add('out'); setTimeout(() => el.remove(), 220); }, isError ? 4500 : 2200);
+  setTimeout(() => { el.classList.add('out'); setTimeout(() => el.remove(), 220); }, isError ? 4500 : action ? 6000 : 2200);
 }
 
 export const randomId = (prefix) => prefix + Math.random().toString(36).slice(2, 10);

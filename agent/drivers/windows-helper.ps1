@@ -255,6 +255,80 @@ public static class CDTabs {
 }
 "@
 
+# Volumen y silencio reales (Core Audio). Va aparte: si en algún equipo no compila, lo demás sigue.
+$CDAudioReady = $false
+try {
+Add-Type -TypeDefinition @"
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+
+[ComImport, Guid("5CDF2C82-841E-4546-9722-0CF74078229A"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface ICDEndpointVolume {
+  [PreserveSig] int RegisterControlChangeNotify(IntPtr n);
+  [PreserveSig] int UnregisterControlChangeNotify(IntPtr n);
+  [PreserveSig] int GetChannelCount(out uint n);
+  [PreserveSig] int SetMasterVolumeLevel(float db, IntPtr ctx);
+  [PreserveSig] int SetMasterVolumeLevelScalar(float v, IntPtr ctx);
+  [PreserveSig] int GetMasterVolumeLevel(out float db);
+  [PreserveSig] int GetMasterVolumeLevelScalar(out float v);
+  [PreserveSig] int SetChannelVolumeLevel(uint ch, float db, IntPtr ctx);
+  [PreserveSig] int SetChannelVolumeLevelScalar(uint ch, float v, IntPtr ctx);
+  [PreserveSig] int GetChannelVolumeLevel(uint ch, out float db);
+  [PreserveSig] int GetChannelVolumeLevelScalar(uint ch, out float v);
+  [PreserveSig] int SetMute(int mute, IntPtr ctx);
+  [PreserveSig] int GetMute(out int mute);
+}
+[ComImport, Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface ICDDevice {
+  [PreserveSig] int Activate(ref Guid iid, uint ctx, IntPtr p, [MarshalAs(UnmanagedType.IUnknown)] out object o);
+}
+[ComImport, Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface ICDDeviceEnumerator {
+  [PreserveSig] int EnumAudioEndpoints(int flow, int state, out IntPtr list);
+  [PreserveSig] int GetDefaultAudioEndpoint(int flow, int role, out ICDDevice d);
+}
+
+public static class CDAudio {
+  // Dispositivos predeterminados. Windows puede usar un micrófono para llamadas (rol 2) distinto
+  // del general (rol 0): se silencian los dos.
+  static List<ICDEndpointVolume> Endpoints(bool mic) {
+    var list = new List<ICDEndpointVolume>();
+    var e = (ICDDeviceEnumerator)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")));
+    foreach (int role in mic ? new[] { 0, 2 } : new[] { 0 }) {
+      ICDDevice d; object o;
+      if (e.GetDefaultAudioEndpoint(mic ? 1 : 0, role, out d) != 0 || d == null) continue;
+      var iid = typeof(ICDEndpointVolume).GUID;
+      if (d.Activate(ref iid, 23, IntPtr.Zero, out o) == 0) list.Add((ICDEndpointVolume)o);
+    }
+    return list;
+  }
+
+  // null: no hay dispositivo.
+  public static object Muted(bool mic) {
+    var list = Endpoints(mic);
+    if (list.Count == 0) return null;
+    foreach (var v in list) { int m; if (v.GetMute(out m) != 0) return null; if (m == 0) return false; }
+    return true;
+  }
+
+  public static object Volume() {
+    var list = Endpoints(false);
+    float v;
+    if (list.Count == 0 || list[0].GetMasterVolumeLevelScalar(out v) != 0) return null;
+    return (int)Math.Round(v * 100);
+  }
+
+  public static void SetMute(bool mic, bool on) {
+    var list = Endpoints(mic);
+    if (list.Count == 0) throw new Exception(mic ? "Esta computadora no tiene micrófono" : "Esta computadora no tiene salida de sonido");
+    foreach (var v in list) { if (v.SetMute(on ? 1 : 0, IntPtr.Zero) < 0) throw new Exception("Windows no dejó cambiar el silencio"); }
+  }
+}
+"@
+$CDAudioReady = $true
+} catch { }
+
 Add-Type -AssemblyName System.Windows.Forms
 [void][CDWin]::SetProcessDPIAware()
 
@@ -281,6 +355,13 @@ while ($true) {
       'idle'       { $res.result = [CDInput]::IdleMs() }
       'mouse'      { [CDInput]::Mouse([uint32]$req.flags, [int]$req.dx, [int]$req.dy, [int]$req.data) }
       'setvolume'  { [CDInput]::SetVolume([int]$req.value) }
+      'audio'      { if ($CDAudioReady) { $res.result = @{ volume = [CDAudio]::Volume(); muted = [CDAudio]::Muted($false); micMuted = [CDAudio]::Muted($true) } } }
+      'setmute'    {
+        if (-not $CDAudioReady) { throw "No se pudo usar el control de sonido de Windows" }
+        $mic = [bool]$req.mic
+        $on = if ($null -eq $req.value) { -not [CDAudio]::Muted($mic) } else { [bool]$req.value }
+        [CDAudio]::SetMute($mic, $on)
+      }
       'battery'    { $p = [System.Windows.Forms.SystemInformation]::PowerStatus; if ($p.BatteryChargeStatus -band 128) { $res.result = $null } else { $res.result = @{ percent = [int]([math]::Round($p.BatteryLifePercent * 100)); charging = ($p.PowerLineStatus -eq 'Online') } } }
       'lock'       { [void][CDInput]::LockWorkStation() }
       'sleep'      { [void][System.Windows.Forms.Application]::SetSuspendState('Suspend', $false, $false) }

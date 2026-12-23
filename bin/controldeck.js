@@ -11,6 +11,7 @@ import { isCompiled, readAsset } from '../agent/assets.js';
 import { selfInstall, selfUninstall, isInstalledCopy } from '../agent/win-install.js';
 import { VERSION } from '../agent/version.js';
 import { createDiagnostics } from '../agent/diagnostics.js';
+import { runMcpBridge } from '../agent/mcp.js';
 import { startAgent } from '../agent/index.js';
 import { createDriver } from '../agent/drivers/index.js';
 import { defaultHome } from '../agent/store.js';
@@ -30,6 +31,7 @@ async function main() {
     --instalar         Abrir el agente solo cada vez que inicies sesión
     --desinstalar      Dejar de abrirlo al iniciar sesión
     --panel            Abrir el panel del agente que ya está corriendo
+    --mcp              Servidor MCP por entrada estándar, para asistentes de IA
     --diagnostico      Revisar permisos, firewall y red
     -h, --help         Muestra esta ayuda
   `;
@@ -55,6 +57,7 @@ async function main() {
         instalar: { type: 'boolean', default: false },
         desinstalar: { type: 'boolean', default: false },
         panel: { type: 'boolean', default: false },
+        mcp: { type: 'boolean', default: false },
         diagnostico: { type: 'boolean', default: false },
         help: { type: 'boolean', short: 'h', default: false },
       },
@@ -79,6 +82,9 @@ async function main() {
     } catch {}
   };
   const panelFile = path.join(args.home, 'panel-url');
+
+  // Lo abre el asistente de IA y habla con el agente que ya está corriendo.
+  if (args.mcp) { await runMcpBridge({ panelFile, version: VERSION }); process.exit(0); }
 
   // En la app compilada el propio ejecutable es el agente; desde el código se usa node + este archivo.
   const script = isCompiled ? null : fileURLToPath(import.meta.url);
@@ -188,6 +194,7 @@ async function main() {
       bind: args.bind,
       discovery: !args['no-discovery'],
       onQuit: () => shutdown(0),
+      mcpCommand: isCompiled ? { command: process.execPath, args: ['--mcp'] } : { command: process.execPath, args: [script, '--mcp'] },
       autostart: process.platform === 'darwin' || process.platform === 'win32' ? {
         status: () => fs.existsSync(autostartPaths().file),
         set: async (on) => { if (on) await installAutostart({ ...autostartOptions, home: args.home }); else await uninstallAutostart({}); },

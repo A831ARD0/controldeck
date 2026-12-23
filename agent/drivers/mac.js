@@ -3,6 +3,8 @@
 // Requiere el permiso de Accesibilidad para la app que ejecuta el agente.
 
 import os from 'node:os';
+import fs from 'node:fs';
+import path from 'node:path';
 import { execFile as nodeExecFile, spawn as nodeSpawn } from 'node:child_process';
 
 const MAC_KEY_CODES = {
@@ -42,7 +44,11 @@ const VOLUME_SCRIPT = `on run argv
   set cmd to item 1 of argv
   set s to get volume settings
   if cmd is "mute" then
-    set volume output muted (not (output muted of s))
+    if (count of argv) > 1 then
+      set volume output muted ((item 2 of argv) is "true")
+    else
+      set volume output muted (not (output muted of s))
+    end if
   else
     set v to output volume of s
     if cmd is "volup" then
@@ -92,6 +98,60 @@ const SET_VOLUME_SCRIPT = `on run argv
   if output muted of (get volume settings) then set volume output muted false
 end run`;
 
+// Estado real del sonido y del micrófono, y silenciar el micrófono, con CoreAudio (AppleScript no
+// sabe silenciar la entrada). argv: nada = solo leer; "toggle", "true" o "false" = cambiar el
+// micrófono; el segundo es el nivel que se restaura en los micrófonos sin silencio propio, que se
+// silencian bajando su nivel a 0.
+const AUDIO_JXA = `ObjC.import('Foundation');
+ObjC.bindFunction('AudioObjectGetPropertyData', ['int', ['uint32', 'void*', 'uint32', 'void*', 'void*', 'void*']]);
+ObjC.bindFunction('AudioObjectSetPropertyData', ['int', ['uint32', 'void*', 'uint32', 'void*', 'uint32', 'void*']]);
+ObjC.bindFunction('AudioObjectIsPropertySettable', ['int', ['uint32', 'void*', 'void*']]);
+ObjC.import('CoreAudio');
+var GLOBAL = 0x676c6f62, INPUT = 0x696e7074, MUTE = 0x6d757465, DEFAULT_INPUT = 0x64496e20;
+function u32(list) {
+  var d = $.NSMutableData.dataWithLength(list.length * 4), p = Ref('uint32');
+  for (var i = 0; i < list.length; i++) { p[0] = list[i]; d.replaceBytesInRangeWithBytes($.NSMakeRange(i * 4, 4), p); }
+  return d;
+}
+function first(d) { var p = Ref('uint32'); d.getBytesLength(p, 4); return p[0]; }
+function get(obj, sel, scope) {
+  var v = u32([0]);
+  var err = $.AudioObjectGetPropertyData(obj, u32([sel, scope, 0]).mutableBytes, 0, null, u32([4]).mutableBytes, v.mutableBytes);
+  return err === 0 ? first(v) : null;
+}
+function canMute(dev) {
+  var v = u32([0]);
+  return $.AudioObjectIsPropertySettable(dev, u32([MUTE, INPUT, 0]).mutableBytes, v.mutableBytes) === 0 && (first(v) & 0xff) !== 0;
+}
+function run(argv) {
+  var app = Application.currentApplication();
+  app.includeStandardAdditions = true;
+  var mic = get(1, DEFAULT_INPUT, GLOBAL);
+  var read = function () {
+    var s = app.getVolumeSettings(), flag = mic ? get(mic, MUTE, INPUT) : null;
+    var level = typeof s.inputVolume === 'number' ? s.inputVolume : null;
+    return {
+      volume: typeof s.outputVolume === 'number' ? s.outputVolume : null,
+      muted: typeof s.outputMuted === 'boolean' ? s.outputMuted : null,
+      micMuted: !mic || (flag === null && level === null) ? null : flag === 1 || level === 0,
+      micLevel: level,
+    };
+  };
+  var now = read();
+  if (argv.length === 0) return JSON.stringify(now);
+  if (!mic) throw new Error('Esta Mac no tiene micrófono');
+  var want = argv[0] === 'toggle' ? !now.micMuted : argv[0] === 'true';
+  if (canMute(mic)) {
+    var err = $.AudioObjectSetPropertyData(mic, u32([MUTE, INPUT, 0]).mutableBytes, 0, null, 4, u32([want ? 1 : 0]).mutableBytes);
+    if (err !== 0) throw new Error('No se pudo cambiar el micrófono');
+    if (!want && now.micLevel === 0) app.setVolume(null, { inputVolume: Number(argv[1]) });
+  } else if (now.micLevel !== null) {
+    app.setVolume(null, { inputVolume: want ? 0 : now.micLevel || Number(argv[1]) });
+  } else throw new Error('Este micrófono no se puede silenciar desde macOS');
+  if (read().micMuted !== want) throw new Error('El micrófono no cambió');
+  return JSON.stringify(now);
+}`;
+
 // Ayudante de mouse que queda abierto (arrancar osascript por cada movimiento sería lento):
 // lee una orden JSON por línea y genera eventos de mouse con CoreGraphics.
 const POINTER_JXA = `ObjC.import('Cocoa');
@@ -121,22 +181,39 @@ function run() {
   }
 }`;
 
-// Canción en reproducción en Spotify o Música. Solo se consulta una app si ya está abierta,
-// para no abrirla ni pedir permisos de más.
+// Canción en Spotify o Música: la que suena o, si no, la que está en pausa. Solo se consulta una
+// app si ya está abierta, para no abrirla ni pedir permisos de más.
 const NOW_PLAYING_JXA = `function run() {
   var se = Application('System Events');
-  var names = ['Spotify', 'Music'];
+  var names = ['Spotify', 'Music'], paused = null;
   for (var i = 0; i < names.length; i++) {
     if (se.processes.whose({ name: names[i] }).length === 0) continue;
     try {
-      var app = Application(names[i]);
-      if (app.playerState() !== 'playing') continue;
-      var t = app.currentTrack();
-      return t.artist() + ' — ' + t.name();
+      var app = Application(names[i]), state = app.playerState();
+      if (state !== 'playing' && state !== 'paused') continue;
+      var t = app.currentTrack(), spotify = names[i] === 'Spotify';
+      var out = { app: names[i], title: t.name(), artist: t.artist(), album: t.album(), playing: state === 'playing',
+        duration: spotify ? t.duration() / 1000 : t.duration(), position: app.playerPosition(), artUrl: spotify ? t.artworkUrl() : null };
+      if (out.playing) return JSON.stringify(out);
+      paused = paused || out;
     } catch (e) {}
   }
-  return '';
+  return paused ? JSON.stringify(paused) : '';
 }`;
+
+// Portada de la canción actual de Música, guardada en el archivo que recibe como argumento.
+const MUSIC_ART_SCRIPT = `on run argv
+  tell application id "com.apple.Music"
+    if (count of artworks of current track) is 0 then return ""
+    set d to raw data of artwork 1 of current track
+  end tell
+  set f to open for access (POSIX file (item 1 of argv)) with write permission
+  try
+    write d to f
+  end try
+  close access f
+  return "ok"
+end run`;
 
 // Ventanas abiertas de todas las apps visibles, leídas directo con la API de Accesibilidad
 // (unas 3 veces más rápido que preguntarle a System Events). Cada app tiene un límite de
@@ -394,7 +471,8 @@ function run(argv) {
 
 const SYSTEM_EVENTS_POWER = { restart: 'tell application "System Events" to restart', shutdown: 'tell application "System Events" to shut down' };
 
-export function createMacDriver({ execFile = nodeExecFile, spawn = nodeSpawn } = {}) {
+export function createMacDriver({ execFile = nodeExecFile, spawn = nodeSpawn, fetchImpl = globalThis.fetch } = {}) {
+  let micLevel = 75; // último nivel del micrófono antes de bajarlo a 0
   let pointerProc = null;
   const iphoneApps = new Map();
   // ¿Es una app del iPhone registrada por Duplicación del iPhone? (se busca una vez por nombre)
@@ -452,7 +530,14 @@ export function createMacDriver({ execFile = nodeExecFile, spawn = nodeSpawn } =
 
     async media(cmd, value) {
       if (cmd === 'setvolume') return void await run('osascript', ['-e', SET_VOLUME_SCRIPT, String(value)]);
-      if (cmd === 'volup' || cmd === 'voldown' || cmd === 'mute') return void await run('osascript', ['-e', VOLUME_SCRIPT, cmd]);
+      if (cmd === 'volup' || cmd === 'voldown' || cmd === 'mute') return void await run('osascript', ['-e', VOLUME_SCRIPT, cmd, ...(typeof value === 'boolean' ? [String(value)] : [])]);
+      if (cmd === 'micmute') {
+        const before = JSON.parse(await run('osascript', ['-l', 'JavaScript', '-e', AUDIO_JXA, typeof value === 'boolean' ? String(value) : 'toggle', String(micLevel)])
+          // osascript envuelve el mensaje: "…: execution error: Error: Error: <mensaje> (-2700)".
+          .catch((err) => { throw new Error(/Error: ([^:]+?) \(-?\d+\)\s*$/.exec(err.message)?.[1] ?? err.message); }));
+        if (before.micLevel > 0) micLevel = before.micLevel;
+        return;
+      }
       const code = { playpause: 16, next: 17, prev: 18 }[cmd];
       const handled = await run('osascript', ['-l', 'JavaScript', '-e', MEDIA_APP_JXA, cmd]).catch(() => '');
       if (handled.trim()) return;
@@ -481,14 +566,36 @@ export function createMacDriver({ execFile = nodeExecFile, spawn = nodeSpawn } =
       return parseIoregIdle(await run('ioreg', ['-c', 'IOHIDSystem', '-d', '4']));
     },
 
-    async volume() {
-      const out = await run('osascript', ['-e', 'output volume of (get volume settings)']);
-      const n = parseInt(out, 10);
-      return Number.isFinite(n) ? n : null;
+    async audio() {
+      const { volume, muted, micMuted } = JSON.parse(await run('osascript', ['-l', 'JavaScript', '-e', AUDIO_JXA]));
+      return { volume, muted, micMuted };
     },
 
     async nowPlaying() {
-      return (await run('osascript', ['-l', 'JavaScript', '-e', NOW_PLAYING_JXA])).trim().slice(0, 120);
+      const out = (await run('osascript', ['-l', 'JavaScript', '-e', NOW_PLAYING_JXA])).trim();
+      if (!out) return null;
+      const t = JSON.parse(out);
+      const clip = (v) => String(v ?? '').slice(0, 120);
+      const secs = (v) => (Number.isFinite(v) && v > 0 ? v : 0);
+      return { app: clip(t.app), title: clip(t.title), artist: clip(t.artist), album: clip(t.album), playing: t.playing === true, duration: secs(t.duration), position: secs(t.position), artUrl: typeof t.artUrl === 'string' ? t.artUrl : null };
+    },
+
+    // Portada de la canción (Buffer) o null. La de Spotify se baja de su servidor de imágenes.
+    async artwork({ app, artUrl }) {
+      if (app === 'Spotify') {
+        if (!/^https:\/\/i\.scdn\.co\/image\/[a-z0-9]+$/i.test(artUrl ?? '')) return null;
+        // El mismo identificador en 300 px en vez de 640: suficiente para la tarjeta.
+        const res = await fetchImpl(artUrl.replace('ab67616d0000b273', 'ab67616d00001e02'), { signal: AbortSignal.timeout(10_000), redirect: 'error' });
+        return res.ok ? Buffer.from(await res.arrayBuffer()) : null;
+      }
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'controldeck-portada-'));
+      try {
+        const src = path.join(dir, 'original');
+        const out = path.join(dir, 'portada.jpg');
+        if (!(await run('osascript', ['-e', MUSIC_ART_SCRIPT, src])).trim()) return null;
+        await run('sips', ['-Z', '400', '-s', 'format', 'jpeg', src, '--out', out]);
+        return fs.readFileSync(out);
+      } finally { fs.rmSync(dir, { recursive: true, force: true }); }
     },
 
     async memory() {
@@ -588,4 +695,4 @@ export function parseIoregIdle(out) {
   return m ? Math.floor(Number(m[1]) / 1e6) : 0;
 }
 
-export const _scripts = { MEDIA_APP_JXA, HOTKEY_SCRIPT, TEXT_SCRIPT, VOLUME_SCRIPT, MEDIA_KEY_JXA, SET_VOLUME_SCRIPT, POINTER_JXA, NOW_PLAYING_JXA, LIST_WINDOWS_JXA, WINDOW_JXA, LIST_TABS_JXA, TAB_JXA, NOTIFS_JXA };
+export const _scripts = { AUDIO_JXA, MEDIA_APP_JXA, HOTKEY_SCRIPT, TEXT_SCRIPT, VOLUME_SCRIPT, MEDIA_KEY_JXA, SET_VOLUME_SCRIPT, POINTER_JXA, NOW_PLAYING_JXA, LIST_WINDOWS_JXA, WINDOW_JXA, LIST_TABS_JXA, TAB_JXA, NOTIFS_JXA };

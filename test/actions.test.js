@@ -45,6 +45,9 @@ test('secuencias: sin anidar, con límite de pasos y pausas acotadas', () => {
 test('campos extra no pasan la validación (no se guardan)', () => {
   const a = validateAction({ type: 'media', cmd: 'next', evil: 'x' });
   assert.deepEqual(a, { type: 'media', cmd: 'next' });
+  assert.deepEqual(validateAction({ type: 'media', cmd: 'micmute', value: true }), { type: 'media', cmd: 'micmute', value: true });
+  assert.deepEqual(validateAction({ type: 'media', cmd: 'micmute', value: 'x' }), { type: 'media', cmd: 'micmute' });
+  assert.deepEqual(validateAction({ type: 'media', cmd: 'next', value: true }), { type: 'media', cmd: 'next' });
 });
 
 test('botones: color e imagen validados', () => {
@@ -89,7 +92,10 @@ test('todas las plantillas son botones válidos', async () => {
   const { PRESET_CATEGORIES } = await import('../web/presets.js');
   let n = 0;
   for (const c of PRESET_CATEGORIES) for (const i of c.items) {
-    validateButton({ id: 'x', label: i.label, icon: i.icon, color: c.color, target: i.target ?? 'focus', action: i.action });
+    // Las que piden un dato (ciudad, escena, dispositivo…) pasan por el editor antes de guardarse.
+    const action = i.setup ? { ...i.action, place: { name: 'Oaxaca', lat: 17, lon: -96 }, name: 'x', text: 'x', entity: 'light.x', url: 'https://x.com' } : i.action;
+    const b = validateButton({ id: 'x', label: i.label, icon: i.icon, color: c.color, size: i.size, target: i.target ?? 'focus', action });
+    assert.equal(b.size, i.size);
     n++;
   }
   assert.ok(n >= 40);

@@ -117,7 +117,11 @@ export function handleConnection(ws, ip, ctx) {
 
   async function onRequest(p) {
     if (p.k === 'pointer') return void executor.pointer(device, p);
-    if (p.k === 'state.want') return void activity.want(session, { music: p.music === true });
+    if (p.k === 'state.want') {
+      activity.want(session, { music: p.music === true, audio: p.audio === true });
+      ctx.integrations.want(session, p);
+      return void send({ k: 'integ', ...ctx.integrations.snapshot() });
+    }
     if (p.k === 'windows.watch') return void (p.on === true ? ctx.windowsWatch.add(session) : ctx.windowsWatch.remove(session));
     const reqId = Number.isSafeInteger(p.reqId) ? p.reqId : null;
     const reply = (body) => send({ k: 'result', reqId, ...body });
@@ -158,6 +162,14 @@ export function handleConnection(ws, ip, ctx) {
         }
         case 'notifs.get':
           return reply({ ok: true, supported: ctx.notifier.supported, ...ctx.notifier.snapshot() });
+        case 'weather.find':
+          return reply({ ok: true, places: await ctx.weather.find(p.query) });
+        case 'weather.get':
+          return reply({ ok: true, weather: await ctx.weather.get(p.lat, p.lon) });
+        case 'integ.options':
+          return reply({ ok: true, options: await ctx.integrations.options(p.kind) });
+        case 'music.art':
+          return reply({ ok: true, ...await ctx.artwork.get() });
         case 'log.get':
           return reply({ ok: true, log: executor.getLog().slice(0, 50) });
         default:
@@ -194,7 +206,8 @@ export function handleConnection(ws, ip, ctx) {
     clearTimeout(deadline);
     if (pendingId) pairing.cancel(pendingId);
     hub.remove(session);
-    activity.want(session, { music: false });
+    activity.want(session, { music: false, audio: false });
+    ctx.integrations.want(session, null);
     ctx.windowsWatch.remove(session);
   });
 

@@ -146,6 +146,50 @@ test('volumen exacto, touchpad y datos en vivo llegan a la computadora', async (
   client.close();
 });
 
+test('silencio real: la tablet se entera al tocar la tecla y al cambiarlo en la computadora', async () => {
+  const { client, events } = await connectPaired();
+  client.send({ k: 'state.want', audio: true });
+  const last = () => events.filter((e) => e.type === 'message' && e.payload.k === 'state').at(-1)?.payload;
+  const until = async (fn, msg) => {
+    const deadline = Date.now() + 4000;
+    while (Date.now() < deadline) { if (last() && fn(last())) return; await new Promise((r) => setTimeout(r, 25)); }
+    assert.fail(msg);
+  };
+  await until((s) => s.micMuted === false && s.muted === false, 'estado inicial');
+
+  const run = (action) => client.request({ k: 'action.run', action });
+  assert.equal((await run({ type: 'media', cmd: 'micmute' })).ok, true);
+  await until((s) => s.micMuted === true && s.muted === false, 'micrófono silenciado desde la tablet');
+  await run({ type: 'media', cmd: 'micmute', value: true });
+  assert.deepEqual(driver.calls.at(-1), { name: 'media', arg: { cmd: 'micmute', value: true } });
+
+  driver.setAudio({ micMuted: false, muted: true });
+  await until((s) => s.micMuted === false && s.muted === true, 'cambio hecho en la computadora');
+  driver.setAudio({ muted: false });
+  client.close();
+});
+
+test('silencio: una lectura vieja no pisa el estado nuevo', async () => {
+  const { createActivityMonitor } = await import('../agent/activity.js');
+  const reads = [];
+  const sent = [];
+  const m = createActivityMonitor({
+    driver: { frontmostApp: async () => 'x', idleMs: async () => 0, audio: () => new Promise((r) => reads.push(r)) },
+    hub: { broadcast: (p) => sent.push(p) }, intervalMs: 60_000,
+  });
+  const tick = () => new Promise((r) => setTimeout(r, 10));
+  m.update(true);
+  await tick();
+  const refresh = m.refreshAudio();
+  reads[1]({ volume: 50, muted: false, micMuted: true });
+  await refresh;
+  reads[0]({ volume: 50, muted: false, micMuted: false });
+  await tick();
+  assert.equal(m.current().micMuted, true);
+  assert.equal(sent.at(-1).micMuted, true);
+  m.close();
+});
+
 test('memoria en macOS como el Monitor de Actividad', async () => {
   const { parseVmStat } = await import('../agent/drivers/mac.js');
   const out = 'Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free: 100.\nPages active: 1000.\nPages inactive: 5000.\nPages wired down: 500.\nPages occupied by compressor: 500.\n';

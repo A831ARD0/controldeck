@@ -22,6 +22,7 @@ const PATHS = {
   trash: ['M5 7h14', 'M10 7V5h4v2', 'M7 7l1 12.5h8L17 7'],
   left: ['M15 5l-7 7 7 7'],
   right: ['M9 5l7 7-7 7'],
+  up: ['M5 15l7-7 7 7'],
   search: ['M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14z', 'M20 20l-4-4'],
   download: ['M12 4v11', 'M7 10l5 5 5-5', 'M5 20h14'],
   upload: ['M12 20V9', 'M7 14l5-5 5 5', 'M5 4h14'],
@@ -37,6 +38,28 @@ const PATHS = {
   gauge: ['M12 13l3.5-3.5', 'M4.5 17a8 8 0 1 1 15 0', 'M12 13h.01'],
   volume: ['M5 9.5h3l4-3.5v12l-4-3.5H5z', 'M15.5 9a4 4 0 0 1 0 6', 'M18 6.5a7.5 7.5 0 0 1 0 11'],
   mic: ['M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3z', 'M5.5 11a6.5 6.5 0 0 0 13 0', 'M12 17.5V21'],
+  micoff: ['M9 9v3a3 3 0 0 0 4.7 2.4', 'M15 11.5V6a3 3 0 0 0-5.8-1', 'M5.5 11a6.5 6.5 0 0 0 10.3 5.3', 'M18.3 12.5a6.4 6.4 0 0 0 .2-1.5', 'M12 17.5V21', 'M4 4l16 16'],
+  voloff: ['M5 9.5h3l4-3.5v12l-4-3.5H5z', 'M16 9.5l5 5', 'M21 9.5l-5 5'],
+  play: ['M8 5.5v13l10.5-6.5z'],
+  pause: ['M8.5 5.5v13', 'M15.5 5.5v13'],
+  next: ['M6 6v12l8.5-6z', 'M18 6v12'],
+  prev: ['M18 6v12l-8.5-6z', 'M6 6v12'],
+  live: ['M12 12h.01', 'M8.5 15.5a5 5 0 0 1 0-7', 'M15.5 8.5a5 5 0 0 1 0 7', 'M5.6 18.4a9 9 0 0 1 0-12.8', 'M18.4 5.6a9 9 0 0 1 0 12.8'],
+  film: ['M4 10h16v8.5a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 18.5z', 'M4 10l-.6-3.2 15.7-3.3.6 3.2z', 'M8.5 5.8l2 3', 'M13.5 4.7l2 3'],
+  moon: ['M20 14.5A8.5 8.5 0 1 1 9.5 4a7 7 0 0 0 10.5 10.5z'],
+  sun: ['M12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8z', 'M12 2.5v2', 'M12 19.5v2', 'M2.5 12h2', 'M19.5 12h2', 'M5.3 5.3l1.4 1.4', 'M17.3 17.3l1.4 1.4', 'M18.7 5.3l-1.4 1.4', 'M6.7 17.3l-1.4 1.4'],
+  camera: ['M3.5 8A1.5 1.5 0 0 1 5 6.5h9A1.5 1.5 0 0 1 15.5 8v8a1.5 1.5 0 0 1-1.5 1.5H5A1.5 1.5 0 0 1 3.5 16z', 'M15.5 11l5-3v8l-5-3'],
+  lock: ['M6 11h12v9H6z', 'M8.5 11V8a3.5 3.5 0 0 1 7 0v3'],
+  globe: ['M12 20.5a8.5 8.5 0 1 0 0-17 8.5 8.5 0 0 0 0 17z', 'M3.5 12h17', 'M12 3.5c5 5 5 12 0 17', 'M12 3.5c-5 5-5 12 0 17'],
+  mail: ['M4 6h16v12H4z', 'M4 7l8 6 8-6'],
+  date: ['M4.5 6h15v14h-15z', 'M4.5 10.5h15', 'M8.5 3.5V8', 'M15.5 3.5V8'],
+  clock: ['M12 20.5a8.5 8.5 0 1 0 0-17 8.5 8.5 0 0 0 0 17z', 'M12 7.5V12l3 2'],
+  folder: ['M3.5 7A1.5 1.5 0 0 1 5 5.5h4l2 2.5h8A1.5 1.5 0 0 1 20.5 9.5v8A1.5 1.5 0 0 1 19 19H5a1.5 1.5 0 0 1-1.5-1.5z'],
+  star: ['M12 4l2.5 5.2 5.7.8-4.1 4 1 5.6L12 16.9 6.9 19.6l1-5.6-4.1-4 5.7-.8z'],
+  home: ['M4 11.5L12 4.5l8 7', 'M6.5 10v9.5h11V10', 'M10 19.5V14h4v5.5'],
+  chat: ['M4 5.5h16v11h-8.5L7 20v-3.5H4z', 'M8.5 11h.01', 'M12 11h.01', 'M15.5 11h.01'],
+  bolt: ['M13 3L5.5 13.5H12L11 21l7.5-10.5H12z'],
+  phones: ['M4.5 16v-3.5a7.5 7.5 0 0 1 15 0V16', 'M4.5 14.5H8V20H6a1.5 1.5 0 0 1-1.5-1.5z', 'M19.5 14.5H16V20h2a1.5 1.5 0 0 0 1.5-1.5z'],
   bell: ['M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z', 'M10 20a2 2 0 0 0 4 0'],
   windows: ['M7 7V5.5A1.5 1.5 0 0 1 8.5 4h10A1.5 1.5 0 0 1 20 5.5v8a1.5 1.5 0 0 1-1.5 1.5H17', 'M4 10.5A1.5 1.5 0 0 1 5.5 9h10a1.5 1.5 0 0 1 1.5 1.5v8a1.5 1.5 0 0 1-1.5 1.5h-10A1.5 1.5 0 0 1 4 18.5z', 'M4 12h13'],
   'win-left': ['M4.5 6A1.5 1.5 0 0 1 6 4.5h12A1.5 1.5 0 0 1 19.5 6v12a1.5 1.5 0 0 1-1.5 1.5H6A1.5 1.5 0 0 1 4.5 18z', 'M12 4.5v15', 'M7 8v8', 'M9 8v8'],
@@ -69,4 +92,10 @@ export function icon(name, { size = 22, stroke = 1.8, label } = {}) {
   return svg;
 }
 
-export const ACTION_ICONS = { hotkey: 'keyboard', text: 'type', open: 'open', media: 'music', power: 'power', script: 'code', multi: 'layers', clipboard: 'clipboard', wake: 'sunrise', cycle: 'repeat', stat: 'gauge', volume: 'volume', touchpad: 'touchpad', window: 'win-center', windows: 'windows' };
+// Íconos de trazo que se pueden elegir para una tecla. Se guardan como "i:mic".
+export const LINE_ICONS = ['mic', 'camera', 'volume', 'voloff', 'phones', 'music', 'play', 'pause', 'prev', 'next', 'live', 'film', 'record', 'image',
+  'moon', 'sun', 'power', 'lock', 'bolt', 'bell', 'globe', 'mail', 'chat', 'date', 'clock', 'home', 'folder', 'search', 'edit', 'check', 'close', 'plus',
+  'trash', 'repeat', 'star', 'code', 'layers', 'laptop', 'grid'];
+export const lineIcon = (v) => { const n = /^i:([a-z]{1,6})$/.exec(v ?? '')?.[1]; return n && PATHS[n] ? n : null; };
+
+export const ACTION_ICONS = { hotkey: 'keyboard', text: 'type', open: 'open', media: 'music', power: 'power', script: 'code', multi: 'layers', clipboard: 'clipboard', wake: 'sunrise', cycle: 'repeat', stat: 'gauge', http: 'globe', ha: 'home', obs: 'live', twitch: 'chat', discord: 'phones', volume: 'volume', touchpad: 'touchpad', window: 'win-center', windows: 'windows' };

@@ -3,7 +3,8 @@
 
 import { createProtocol } from '/shared/protocol.js';
 import { createAgentClient } from '/shared/client.js';
-import { isDangerous } from '/shared/actions.js';
+import { isDangerous, MUTE_STATE } from '/shared/actions.js';
+import { integrationOf, NAMES } from './integrations.js';
 
 const proto = createProtocol(window.nacl);
 const STORE = { device: 'cd.device', agents: 'cd.agents', name: 'cd.name', cycle: 'cd.cycle' };
@@ -35,7 +36,7 @@ export function createConnections({ onChange, onDeck, onToast, onNotifs = () => 
   for (const a of agents) a.home = a.url === homeUrl;
   const live = new Map(); // key -> { client, status, sas, error, state, retry, timer }
   const cycleState = load(STORE.cycle, {});
-  let wantsNow = { music: false };
+  let wantsNow = { music: false, audio: false, ha: [], twitch: false, calendar: false };
 
   const persist = () => save(STORE.agents, agents.map(({ key, url, name, os, id, agentPub, macs }) => ({ key, url, name, os, id, agentPub, macs })));
   persist();
@@ -92,7 +93,7 @@ export function createConnections({ onChange, onDeck, onToast, onNotifs = () => 
         }
         if (Array.isArray(e.info?.macs) && e.info.macs.length) { a.macs = e.info.macs.slice(0, 4); persist(); }
         a.ai = e.info?.ai === true;
-        if (wantsNow.music) entry.client.send({ k: 'state.want', ...wantsNow });
+        entry.client.send({ k: 'state.want', ...wantsNow });
         if (a.home) refreshDeck();
         entry.notifs = e.info?.notifs === true;
         if (entry.notifs) entry.client.request({ k: 'notifs.get' }).then((r) => { if (r.ok) onNotifs(a.key, r.items, r.badges, true); }).catch(() => {});
@@ -110,7 +111,13 @@ export function createConnections({ onChange, onDeck, onToast, onNotifs = () => 
       }
     } else if (e.type === 'message') {
       const p = e.payload;
-      if (p.k === 'state') entry.state = { app: p.app, idleMs: p.idleMs, cpu: p.cpu, ram: p.ram, volume: p.volume, battery: p.battery, music: p.music, at: Date.now() };
+      if (p.k === 'state') entry.state = { app: p.app, idleMs: p.idleMs, cpu: p.cpu, ram: p.ram, volume: p.volume, muted: p.muted, micMuted: p.micMuted, battery: p.battery, music: p.music, track: p.track, at: Date.now() };
+      if (p.k === 'state') {
+        // Últimas lecturas, para la gráfica de procesador y memoria.
+        entry.history ??= { cpu: [], ram: [] };
+        for (const m of ['cpu', 'ram']) if (typeof p[m] === 'number') { entry.history[m].push(p[m]); if (entry.history[m].length > 60) entry.history[m].shift(); }
+      }
+      if (p.k === 'integ' && Array.isArray(p.list)) entry.integ = { list: p.list, data: p.data ?? {} };
       if (p.k === 'deck' && a.home) onDeck(p.deck);
       if (p.k === 'notifs' && Array.isArray(p.items)) onNotifs(a.key, p.items, null, false);
       if (p.k === 'badges' && Array.isArray(p.badges)) onNotifs(a.key, null, p.badges, false);
@@ -144,6 +151,16 @@ export function createConnections({ onChange, onDeck, onToast, onNotifs = () => 
     if (target === 'focus') { const f = focusAgent(); return f ? [f] : []; }
     const a = agents.find((x) => x.id === target);
     return a && live.get(a.key)?.status === 'ready' ? [a] : [];
+  }
+
+  // Computadora que atiende una integración: la elegida en la tecla o, si es automático, donde
+  // trabajas si la tiene configurada, luego la principal y luego cualquier otra.
+  function integrationAgent(kind, target) {
+    const ready = agents.filter((a) => live.get(a.key)?.status === 'ready');
+    if (target && target !== 'focus' && target !== 'all') return ready.find((a) => a.id === target) ?? null;
+    const focus = focusAgent();
+    const rank = (a) => (a === focus && kind !== 'http' ? 2 : 0) + (a.home ? 1 : 0);
+    return ready.filter((a) => kind === 'http' || live.get(a.key).integ?.list.includes(kind)).sort((x, y) => rank(y) - rank(x))[0] ?? null;
   }
 
   // Se conecta después de devolver el objeto, para que quien lo crea ya lo tenga al recibir eventos.
@@ -271,6 +288,17 @@ export function createConnections({ onChange, onDeck, onToast, onNotifs = () => 
     },
 
     // Petición a una computadora concreta (por ejemplo, sus automatizaciones).
+    homeReady: () => homeLive()?.status === 'ready',
+    async ask(key, payload) {
+      const l = live.get(key);
+      if (l?.status !== 'ready') throw new Error('Esa computadora no está conectada');
+      const r = await l.client.request(payload);
+      if (!r.ok) throw new Error(r.error ?? 'La computadora no respondió');
+      return r;
+    },
+    // Lo que no depende de una computadora concreta (el clima) se pide a la principal.
+    askHome: (payload) => api.ask(agents.find((a) => a.home)?.key, payload),
+
     // Mensaje sin respuesta (por ejemplo, empezar o dejar de seguir las ventanas en vivo).
     sendTo(key, payload) {
       const l = live.get(key);
@@ -299,38 +327,94 @@ export function createConnections({ onChange, onDeck, onToast, onNotifs = () => 
       return r.button;
     },
 
-    stateFor(target) {
-      const a = resolveTargets(target)[0];
-      return a ? { agent: a, state: live.get(a.key)?.state ?? null } : null;
+    // Datos en vivo de una integración para una tecla (null si nadie la tiene configurada).
+    integFor(kind, target) {
+      const a = integrationAgent(kind, target);
+      return (a && live.get(a.key).integ?.data?.[kind]) ?? null;
+    },
+    // Listas para elegir en el editor: dispositivos, escenas, credenciales…
+    async integOptions(list, target) {
+      const kind = { sensor: 'ha', scene: 'obs', mute: 'obs' }[list] ?? list;
+      const a = integrationAgent(kind, target);
+      if (!a) throw new Error(`${NAMES[kind]} no está configurado. Hazlo en el panel de tu computadora, en Integraciones.`);
+      return (await api.ask(a.key, { k: 'integ.options', kind: list })).options;
     },
 
-    async run(button, { confirm }) {
+    // Datos que esta tablet necesita seguir de cerca, según las teclas que tiene.
+    wantsOf(d) {
+      const actions = d.pages.flatMap ? d.pages.flatMap((p) => p.buttons.map((b) => b.action)) : [].concat(...d.pages.map((p) => p.buttons.map((b) => b.action)));
+      const stat = (m) => actions.some((x) => x.type === 'stat' && x.metric === m);
+      return {
+        music: stat('music'),
+        audio: actions.some((x) => x.type === 'volume' || (x.type === 'media' && MUTE_STATE[x.cmd])),
+        ha: actions.filter((x) => x.type === 'ha' || (x.type === 'stat' && x.metric === 'ha')).map((x) => x.entity),
+        twitch: stat('twitch'), calendar: stat('calendar'),
+      };
+    },
+
+    stateFor(target) {
+      const a = resolveTargets(target)[0];
+      const l = a && live.get(a.key);
+      return a ? { agent: a, state: l?.state ?? null, history: l?.history ?? null } : null;
+    },
+
+    // Estado real del silencio (cmd: "mute" o "micmute"): true, false, o null si no se sabe. Con
+    // varias computadoras solo cuenta como silenciado si lo están todas.
+    mutedFor(target, cmd) {
+      const known = resolveTargets(target).map((a) => live.get(a.key)?.state?.[MUTE_STATE[cmd]]).filter((v) => typeof v === 'boolean');
+      return known.length ? known.every(Boolean) : null;
+    },
+
+    // ask(texto, tipo): pregunta de una secuencia; devuelve la respuesta, o false para cancelar.
+    async run(button, { confirm, ask = async () => false }) {
       const type = button.action?.type;
       if (type === 'clipboard') return this.transferClipboard(button.action);
       if (type === 'wake') return this.wake(button.action.agent);
       if (type === 'stat' || type === 'volume' || type === 'touchpad' || type === 'windows') return [];
       if (type === 'cycle') {
         const i = this.cycleIndex(button);
-        const results = await this.run({ ...button, action: button.action.steps[i].action }, { confirm });
+        const results = await this.run({ ...button, action: button.action.steps[i].action }, { confirm, ask });
         if (results.length && results.every((r) => r.ok)) {
           cycleState[button.id] = (i + 1) % button.action.steps.length;
           save(STORE.cycle, cycleState);
         }
         return results;
       }
-      const targets = resolveTargets(button.target);
+      const integ = integrationOf(button.action);
+      let targets;
+      if (integ) {
+        const a = integrationAgent(integ, button.target);
+        if (!a) throw new Error(`${NAMES[integ]} no está configurado en ninguna computadora conectada. Hazlo en su panel, en Integraciones.`);
+        targets = [a];
+      } else targets = resolveTargets(button.target);
       if (targets.length === 0) throw new Error(button.target === 'focus' || button.target === 'all' ? 'No hay ninguna computadora conectada' : 'La computadora de este botón no está conectada');
       let confirmed = false;
       if (isDangerous(button.action)) {
         confirmed = await confirm(`¿Ejecutar "${button.label || 'esta acción'}" en ${targets.map((t) => t.name).join(', ')}?`);
         if (!confirmed) return [];
       }
+      // Silenciar en varias computadoras: todas al mismo estado. Si cada una alternara el suyo,
+      // una podría quedar con el micrófono abierto.
+      let action = button.action;
+      if (type === 'obs' && action.op === 'stream' && live.get(targets[0].key).integ?.data?.obs?.streaming && !await confirm('Vas a terminar la transmisión en vivo. ¿Continuar?')) return [];
+      // Las preguntas se hacen antes de empezar; decir que no cancela todo.
+      if (type === 'multi' && action.steps.some((s) => s.type === 'ask')) {
+        const steps = [];
+        for (const s of action.steps) {
+          if (s.type !== 'ask') { steps.push(s); continue; }
+          const answer = await ask(s.text, s.kind);
+          if (answer === false || answer === '' || answer == null) return [];
+          steps.push({ ...s, answer });
+        }
+        action = { ...action, steps };
+      }
+      if (type === 'media' && MUTE_STATE[action.cmd] && targets.length > 1) action = { ...action, value: this.mutedFor(button.target, action.cmd) !== true };
       return Promise.all(targets.map(async (a) => {
         try {
-          let r = await live.get(a.key).client.request({ k: 'action.run', action: button.action, confirmed });
+          let r = await live.get(a.key).client.request({ k: 'action.run', action, confirmed }, { timeoutMs: type === 'multi' || integ ? 60_000 : 15_000 });
           if (!r.ok && r.needsConfirm && !confirmed) {
             if (await confirm(`${a.name} pide confirmar "${button.label || 'esta acción'}". ¿Continuar?`)) {
-              r = await live.get(a.key).client.request({ k: 'action.run', action: button.action, confirmed: true });
+              r = await live.get(a.key).client.request({ k: 'action.run', action, confirmed: true });
             } else return { agent: a, ok: false, error: 'Cancelado' };
           }
           return { agent: a, ...r };

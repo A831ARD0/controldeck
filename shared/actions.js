@@ -15,9 +15,30 @@ export const LIMITS = {
 
 // Acciones que coordina la tablet entre varias computadoras (no las ejecuta un solo agente).
 export const TABLET_ACTIONS = ['clipboard', 'wake', 'cycle', 'stat', 'volume', 'touchpad', 'windows'];
-export const STAT_METRICS = ['cpu', 'ram', 'battery', 'app', 'clock', 'music'];
+export const STAT_METRICS = ['cpu', 'ram', 'battery', 'app', 'clock', 'music', 'weather', 'calendar', 'ha', 'twitch'];
+// Servicios que se configuran en el panel de una computadora. La tablet nunca ve sus claves.
+export const INTEGRATIONS = ['http', 'ha', 'obs', 'twitch', 'discord'];
+export const HTTP_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'];
+export const OBS_OPS = ['scene', 'stream', 'record', 'pause', 'replay', 'vcam', 'mute'];
+export const OBS_NAMED = ['scene', 'mute']; // necesitan el nombre de una escena o fuente
+export const TWITCH_OPS = ['clip', 'marker', 'chat', 'title', 'ad'];
+export const TWITCH_AD_SECONDS = [30, 60, 90, 120, 150, 180];
+export const DISCORD_OPS = ['mute', 'deafen'];
+export const HA_OPS = ['toggle', 'on', 'off'];
+// Dispositivos que una tecla puede controlar. Cerraduras y alarmas quedan fuera a propósito.
+export const HA_DOMAINS = ['light', 'switch', 'input_boolean', 'fan', 'cover', 'media_player', 'climate', 'humidifier', 'automation', 'scene', 'script', 'button', 'input_button'];
+// Los que solo se activan (no tienen encendido y apagado).
+export const HA_ONE_SHOT = ['scene', 'script', 'button', 'input_button'];
+// Pasos de una secuencia que no son acciones: controlan qué se ejecuta.
+export const FLOW_STEPS = ['delay', 'if', 'else', 'end', 'ask'];
+export const CONDITIONS = ['app', 'mic', 'sound', 'music', 'stream', 'record', 'ha'];
 export const CYCLE_MAX = 8;
-export const MEDIA_CMDS = ['playpause', 'next', 'prev', 'volup', 'voldown', 'mute'];
+// Tamaño de la tecla en la cuadrícula (sin valor: 1×1) y su estilo (sin valor: relieve).
+export const BUTTON_SIZES = ['wide', 'tall', 'large'];
+export const BUTTON_STYLES = ['solid'];
+export const MEDIA_CMDS = ['playpause', 'next', 'prev', 'volup', 'voldown', 'mute', 'micmute'];
+// Teclas que muestran un estado real de la computadora, y el dato del estado que lo dice.
+export const MUTE_STATE = { mute: 'muted', micmute: 'micMuted' };
 export const POWER_CMDS = ['lock', 'sleep', 'restart', 'shutdown'];
 // Acomodar ventanas: la activa (en una tecla) o la que se elija en la lista de ventanas.
 export const WINDOW_OPS = ['left', 'right', 'top', 'bottom', 'center', 'maximize', 'minimize'];
@@ -82,6 +103,9 @@ export function resolveMods(mods, os) {
 
 export class ActionError extends Error {}
 
+const ENTITY_RE = /^[a-z_]{1,40}\.[a-z0-9_]{1,100}$/;
+export const haDomain = (entity) => String(entity ?? '').split('.')[0];
+
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 function str(v, max, name) {
   if (typeof v !== 'string' || v.length === 0) throw new ActionError(`Falta ${name}`);
@@ -138,6 +162,9 @@ export function validateAction(a, { inMulti = false } = {}) {
         return { type: 'media', cmd: 'setvolume', value };
       }
       if (!MEDIA_CMDS.includes(a.cmd)) throw new ActionError('Comando multimedia inválido');
+      // value: silenciar (true) o activar (false) en vez de alternar. Lo manda la tablet cuando la
+      // tecla va a varias computadoras, para que todas queden igual.
+      if (MUTE_STATE[a.cmd] && typeof a.value === 'boolean') return { type: 'media', cmd: a.cmd, value: a.value };
       return { type: 'media', cmd: a.cmd };
     }
     case 'power':
@@ -152,11 +179,89 @@ export function validateAction(a, { inMulti = false } = {}) {
       if (!Number.isInteger(ms) || ms < 0 || ms > LIMITS.delayMs) throw new ActionError('Pausa inválida (0 a 10000 ms)');
       return { type: 'delay', ms };
     }
+    case 'http': {
+      const url = str(a.url, LIMITS.target, 'la dirección');
+      let u;
+      try { u = new URL(url); } catch { throw new ActionError('Dirección inválida: usa http:// o https://'); }
+      if (!['http:', 'https:'].includes(u.protocol)) throw new ActionError('Dirección inválida: usa http:// o https://');
+      if (u.username || u.password) throw new ActionError('No pongas usuario ni contraseña en la dirección: guárdalos como credencial en el panel');
+      const method = a.method ?? 'GET';
+      if (!HTTP_METHODS.includes(method)) throw new ActionError('Método HTTP inválido');
+      const out = { type: 'http', method, url };
+      if (a.body !== undefined && a.body !== '') {
+        if (method === 'GET') throw new ActionError('Una petición GET no lleva contenido; usa POST');
+        out.body = str(a.body, LIMITS.text, 'el contenido');
+      }
+      if (a.auth !== undefined && a.auth !== '') out.auth = str(a.auth, LIMITS.label, 'la credencial');
+      return out;
+    }
+    case 'ha': {
+      if (!ENTITY_RE.test(a.entity ?? '')) throw new ActionError('Elige un dispositivo de Home Assistant (por ejemplo light.sala)');
+      if (!HA_DOMAINS.includes(haDomain(a.entity))) throw new ActionError('Ese tipo de dispositivo no se puede controlar desde una tecla');
+      const op = HA_ONE_SHOT.includes(haDomain(a.entity)) ? 'on' : a.op ?? 'toggle';
+      if (!HA_OPS.includes(op)) throw new ActionError('Acción de Home Assistant inválida');
+      return { type: 'ha', entity: a.entity, op };
+    }
+    case 'obs':
+      if (!OBS_OPS.includes(a.op)) throw new ActionError('Acción de OBS inválida');
+      return OBS_NAMED.includes(a.op) ? { type: 'obs', op: a.op, name: str(a.name, 200, a.op === 'scene' ? 'la escena' : 'la fuente de audio') } : { type: 'obs', op: a.op };
+    case 'twitch': {
+      if (!TWITCH_OPS.includes(a.op)) throw new ActionError('Acción de Twitch inválida');
+      if (a.op === 'chat') return { type: 'twitch', op: 'chat', text: str(a.text, 500, 'el mensaje') };
+      if (a.op === 'title') return { type: 'twitch', op: 'title', text: str(a.text, 140, 'el título') };
+      if (a.op === 'marker') return a.text ? { type: 'twitch', op: 'marker', text: str(a.text, 140, 'la descripción') } : { type: 'twitch', op: 'marker' };
+      if (a.op === 'ad') {
+        const seconds = Number(a.seconds ?? 30);
+        if (!TWITCH_AD_SECONDS.includes(seconds)) throw new ActionError('Duración del anuncio inválida');
+        return { type: 'twitch', op: 'ad', seconds };
+      }
+      return { type: 'twitch', op: 'clip' };
+    }
+    case 'discord':
+      if (!DISCORD_OPS.includes(a.op)) throw new ActionError('Acción de Discord inválida');
+      return { type: 'discord', op: a.op };
+    case 'if': {
+      if (!inMulti) throw new ActionError('Una condición solo existe dentro de una secuencia');
+      if (!CONDITIONS.includes(a.what)) throw new ActionError('Condición inválida');
+      const out = { type: 'if', what: a.what };
+      if (a.what === 'app') out.value = str(a.value, 60, 'el nombre de la app');
+      if (a.what === 'ha') {
+        if (!ENTITY_RE.test(a.value ?? '')) throw new ActionError('Elige un dispositivo de Home Assistant para la condición');
+        out.value = a.value;
+      }
+      if (a.not === true) out.not = true;
+      return out;
+    }
+    case 'else': case 'end':
+      if (!inMulti) throw new ActionError('Una condición solo existe dentro de una secuencia');
+      return { type: a.type };
+    case 'ask': {
+      if (!inMulti) throw new ActionError('Una pregunta solo existe dentro de una secuencia');
+      const out = { type: 'ask', kind: a.kind === 'text' ? 'text' : 'confirm', text: str(a.text, 200, 'la pregunta') };
+      // La respuesta la agrega la tablet al tocar la tecla; no se guarda en el botón.
+      if (a.answer !== undefined) out.answer = out.kind === 'text' ? str(a.answer, 500, 'la respuesta') : a.answer === true;
+      return out;
+    }
     case 'multi': {
       if (inMulti) throw new ActionError('Una secuencia no puede contener otra secuencia');
       if (!Array.isArray(a.steps) || a.steps.length === 0) throw new ActionError('La secuencia está vacía');
       if (a.steps.length > LIMITS.multiSteps) throw new ActionError('La secuencia tiene demasiados pasos');
-      return { type: 'multi', steps: a.steps.map((s) => validateAction(s, { inMulti: true })) };
+      const steps = a.steps.map((s) => validateAction(s, { inMulti: true }));
+      let open = null; // null: fuera de una condición; 'if' o 'else': dentro
+      steps.forEach((s, i) => {
+        if (s.type === 'if') {
+          if (open) throw new ActionError(`Paso ${i + 1}: cierra la condición anterior con “Fin” antes de empezar otra`);
+          open = 'if';
+        } else if (s.type === 'else') {
+          if (open !== 'if') throw new ActionError(`Paso ${i + 1}: “Si no” va después de una condición`);
+          open = 'else';
+        } else if (s.type === 'end') {
+          if (!open) throw new ActionError(`Paso ${i + 1}: “Fin” sobra, no hay condición abierta`);
+          open = null;
+        }
+      });
+      if (steps.every((s) => FLOW_STEPS.includes(s.type))) throw new ActionError('La secuencia no tiene ninguna acción');
+      return { type: 'multi', steps };
     }
     case 'clipboard': {
       if (inMulti) throw new ActionError('Pasar el portapapeles no puede ir dentro de una secuencia');
@@ -189,6 +294,16 @@ export function validateAction(a, { inMulti = false } = {}) {
     }
     case 'stat':
       if (!STAT_METRICS.includes(a.metric)) throw new ActionError('Dato en vivo inválido');
+      if (a.metric === 'weather') {
+        const p = a.place;
+        if (!isObj(p) || !Number.isFinite(p.lat) || !Number.isFinite(p.lon) || Math.abs(p.lat) > 90 || Math.abs(p.lon) > 180) throw new ActionError('Elige una ciudad para el clima');
+        const round = (v) => Math.round(v * 100) / 100;
+        return { type: 'stat', metric: 'weather', place: { name: str(p.name, 60, 'la ciudad'), lat: round(p.lat), lon: round(p.lon) } };
+      }
+      if (a.metric === 'ha') {
+        if (!ENTITY_RE.test(a.entity ?? '')) throw new ActionError('Elige qué dispositivo o sensor mostrar (por ejemplo sensor.temperatura)');
+        return { type: 'stat', metric: 'ha', entity: a.entity };
+      }
       return { type: 'stat', metric: a.metric };
     case 'volume':
       return { type: 'volume' };
@@ -240,6 +355,8 @@ export function validateButton(b) {
     }
     out.image = b.image;
   }
+  if (BUTTON_SIZES.includes(b.size)) out.size = b.size;
+  if (BUTTON_STYLES.includes(b.style)) out.style = b.style;
   const target = b.target ?? 'focus';
   if (target !== 'focus' && target !== 'all' && !ID_RE.test(target)) throw new ActionError('Destino de botón inválido');
   out.target = target;
@@ -275,14 +392,15 @@ export function validateDeck(deck) {
 }
 
 // Sustituye {fecha}, {hora} y {portapapeles}. Las variables desconocidas se dejan tal cual.
-export async function expandText(text, { now = new Date(), readClipboard } = {}) {
+export async function expandText(text, { now = new Date(), readClipboard, answer } = {}) {
   const pad = (n) => String(n).padStart(2, '0');
   const values = {
     fecha: `${pad(now.getDate())}/${pad(now.getMonth() + 1)}/${now.getFullYear()}`,
     hora: `${pad(now.getHours())}:${pad(now.getMinutes())}`,
   };
   if (text.includes('{portapapeles}') && readClipboard) values.portapapeles = (await readClipboard()).slice(0, LIMITS.text);
-  return text.replace(/\{(fecha|hora|portapapeles)\}/g, (m, k) => values[k] ?? m);
+  if (typeof answer === 'string') values.respuesta = answer;
+  return text.replace(/\{(fecha|hora|portapapeles|respuesta)\}/g, (m, k) => values[k] ?? m);
 }
 
 // Cómo se ve un atajo en cada sistema: ['⌘', '⇧', 'S'] en Mac, ['Ctrl', 'Shift', 'S'] en Windows.
@@ -320,14 +438,19 @@ export function actionHint(a) {
       try { const u = new URL(a.target); if (u.protocol.startsWith('http')) return `Abre ${u.hostname.replace(/^www\./, '')}`; } catch {}
       return `Abre ${a.target.split(/[\\/]/).pop()}`;
     }
-    case 'media': return { playpause: 'Reproducir o pausar', next: 'Siguiente pista', prev: 'Pista anterior', volup: 'Sube el volumen', voldown: 'Baja el volumen', mute: 'Silencia' }[a.cmd];
+    case 'media': return { playpause: 'Reproducir o pausar', next: 'Siguiente pista', prev: 'Pista anterior', volup: 'Sube el volumen', voldown: 'Baja el volumen', mute: 'Silencia', micmute: 'Silencia el micrófono' }[a.cmd];
     case 'power': return { lock: 'Bloquea la pantalla', sleep: 'Suspende', restart: 'Reinicia', shutdown: 'Apaga' }[a.cmd];
     case 'script': return `Script ${a.name}`;
     case 'multi': return `${a.steps.length} pasos`;
     case 'clipboard': return a.paste ? 'Copia y pega en otra' : 'Pasa lo copiado';
     case 'wake': return 'Enciende a distancia';
     case 'cycle': return `${a.steps.length} estados`;
-    case 'stat': return { cpu: 'Uso de procesador', ram: 'Uso de memoria', battery: 'Batería', app: 'App al frente', clock: 'Hora', music: 'Música en reproducción' }[a.metric];
+    case 'stat': return { cpu: 'Uso de procesador', ram: 'Uso de memoria', battery: 'Batería', app: 'App al frente', clock: 'Hora', music: 'Música en reproducción', weather: 'Clima', calendar: 'Próximos eventos', ha: 'Home Assistant', twitch: 'Espectadores en Twitch' }[a.metric];
+    case 'http': { try { return `${a.method ?? 'GET'} ${new URL(a.url).hostname}`; } catch { return 'Petición HTTP'; } }
+    case 'ha': return HA_ONE_SHOT.includes(haDomain(a.entity)) ? 'Activa en Home Assistant' : { toggle: 'Enciende o apaga', on: 'Enciende', off: 'Apaga' }[a.op ?? 'toggle'];
+    case 'obs': return { scene: `Escena ${a.name ?? ''}`.trim(), stream: 'Transmitir en vivo', record: 'Grabar', pause: 'Pausar la grabación', replay: 'Guardar repetición', vcam: 'Cámara virtual', mute: `Silencia ${a.name ?? ''}`.trim() }[a.op];
+    case 'twitch': return { clip: 'Crea un clip', marker: 'Marca este momento', chat: 'Escribe en el chat', title: 'Cambia el título', ad: `Anuncio de ${a.seconds ?? 30} s` }[a.op];
+    case 'discord': return { mute: 'Micrófono de Discord', deafen: 'Ensordecer Discord' }[a.op];
     case 'volume': return 'Desliza para ajustar';
     case 'touchpad': return a.keyboard ? 'Escribe en la computadora con el teclado de la tablet' : 'Toca para usar como mouse y teclado';
     case 'window': return `Ventana activa: ${WINDOW_OP_NAMES[a.op]?.toLowerCase()}`;
@@ -374,6 +497,7 @@ export function validateAutomations(list) {
     }
     const action = validateAction(a.action);
     if (TABLET_ACTIONS.includes(action.type)) throw new ActionError(`"${name}": esa acción solo funciona desde la tablet`);
+    if (actionTypes(action).includes('ask')) throw new ActionError(`"${name}": una automatización no puede hacer preguntas`);
     if (isDangerous(action)) throw new ActionError(`"${name}": por seguridad, las automatizaciones no pueden apagar, suspender ni ejecutar scripts`);
     return { id: a.id, name, enabled: a.enabled !== false, when, action };
   });

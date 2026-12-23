@@ -1,16 +1,18 @@
 // App de tablet: teclas, computadoras conectadas, páginas, gestos, edición y ajustes.
 
-import { h, openSheet, confirmModal, toast, randomId, field, segmented, haptic } from './ui.js';
+import { h, openSheet, confirmModal, toast, randomId, field, segmented, haptic, askText } from './ui.js';
 import { icon } from './icons.js';
 import { createConnections } from './connections.js';
-import { renderKey, flash } from './keyview.js';
+import { hasState, integrationOf, keyState, statValue, upcoming, eventTime, dayName } from './integrations.js';
+import { renderKey, flash, applyMuted, applyState } from './keyview.js';
 import { openButtonEditor, openPageEditor, openAddSheet, openAutomationEditor, describeAutomation } from './editor.js';
 import { openTouchpad } from './touchpad.js';
 import { createWindowsPanel } from './windows.js';
+import { weatherLook } from './widgets.js';
 import { matchVoice } from './voice.js';
 import { createKeepAwake } from './awake.js';
 import { createNotifCenter } from './notifs.js';
-import { validateDeck, pageForApp } from '/shared/actions.js';
+import { validateDeck, pageForApp, MUTE_STATE } from '/shared/actions.js';
 import { supportLinks, SUPPORT_TIERS } from '/shared/project.js';
 
 const $ = (id) => document.getElementById(id);
@@ -22,12 +24,13 @@ els.voice.append(icon('mic'));
 // --- Preferencias de esta tablet ----------------------------------------------
 
 const PREFS_KEY = 'cd.prefs';
-const prefs = { theme: 'auto', density: 'm', hints: true, autoPages: true, keepAwake: true, notifs: 'banner' };
+const prefs = { theme: 'auto', density: 'm', hints: true, autoPages: true, keepAwake: true, notifs: 'banner', look: 'relief', bg: 'warm' };
 try { Object.assign(prefs, JSON.parse(localStorage.getItem(PREFS_KEY) ?? '{}')); } catch {}
 function applyPrefs() {
   const root = document.documentElement;
   if (prefs.theme === 'auto') delete root.dataset.theme; else root.dataset.theme = prefs.theme;
   root.dataset.density = prefs.density;
+  root.dataset.bg = prefs.bg;
   try { localStorage.setItem(PREFS_KEY, JSON.stringify(prefs)); } catch {}
 }
 applyPrefs();
@@ -48,7 +51,7 @@ const startedAt = Date.now();
 
 const conns = createConnections({
   onChange: () => { winPanel?.sync(); renderDock(); syncPairing(); renderSettingsAgents(); renderOffline(); refreshHints(); followApp(); updateLive(); },
-  onDeck: (d) => { const first = !deck; deck = d; render(); if (first) followApp(); conns.setWants({ music: d.pages.some((p) => p.buttons.some((b) => b.action?.type === 'stat' && b.action.metric === 'music')) }); },
+  onDeck: (d) => { const first = !deck; remember(deck, d); deck = d; render(); if (first) followApp(); conns.setWants(conns.wantsOf(d)); },
   onToast: toast,
   onNotifs: (key, items, badges, initial) => notifCenter?.receive(key, items, badges, initial),
   onWindows: (key, p) => winPanel?.receive(key, p),
@@ -171,13 +174,17 @@ function renderGrid(direction) {
   const keys = page.buttons.map((b) => {
     const type = b.action?.type;
     const el = renderKey(b, {
-      os: osFor(b.target), tag: tagFor(b.target), showHints: prefs.hints,
+      os: osFor(b.target), tag: tagFor(b.target), showHints: prefs.hints, solid: prefs.look === 'color', onMedia: (cmd) => mediaFromCard(b, cmd),
       as: type === 'volume' ? 'div' : 'button',
       live: type === 'stat' ? statText(b) : type === 'volume' ? conns.stateFor(b.target)?.state?.volume : null,
+      state: hasState(b.action) ? keyState(b.action, conns.integFor(b.action.type, b.target)) : null,
+      muted: isMuteKey(b.action) ? conns.mutedFor(b.target, b.action.cmd) : null,
       cycleIndex: type === 'cycle' ? conns.cycleIndex(b) : 0,
     });
     if (type === 'volume') { el.setAttribute('role', 'group'); wireVolume(el, b); }
-    if (type === 'stat' || type === 'volume') liveKeys.push({ b, el });
+    if (type === 'stat' || type === 'volume' || isMuteKey(b.action) || hasState(b.action)) liveKeys.push({ b, el });
+    if (el.updateWidget) el.updateWidget(widgetData(b));
+    else if (b.action?.metric === 'weather') paintWeather(el, b);
     wireKey(el, page, b);
     return el;
   });
@@ -294,7 +301,9 @@ let liveKeys = [];
 
 function statText(b) {
   const metric = b.action.metric;
+  if (metric === 'weather') { const w = weatherFor(b.action.place).data; return w ? `${w.temp}°` : '—'; }
   if (metric === 'clock') return new Date().toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit', hour12: false });
+  if (integrationOf(b.action)) return statValue(b.action, conns.integFor(metric, b.target));
   const s = conns.stateFor(b.target)?.state;
   if (!s) return '—';
   if (metric === 'cpu') return s.cpu == null ? '—' : `${s.cpu} %`;
@@ -305,12 +314,86 @@ function statText(b) {
   return '—';
 }
 
+// Datos para una tarjeta: el texto de siempre más lo que necesita cada una.
+function widgetData(b) {
+  const { metric, place } = b.action;
+  const data = { text: statText(b) };
+  if (metric === 'weather') { const w = weatherFor(place); return { ...data, weather: w.data, error: w.error }; }
+  if (metric === 'calendar') return { ...data, events: conns.integFor('calendar', b.target) };
+  const s = conns.stateFor(b.target);
+  if (metric === 'cpu' || metric === 'ram') data.series = s?.history?.[metric];
+  if (metric === 'music' && s?.state?.track) {
+    const t = s.state.track;
+    data.track = t;
+    data.position = t.position + (t.playing ? (Date.now() - s.state.at) / 1000 : 0);
+    data.art = artFor(s.agent.key, t);
+  }
+  return data;
+}
+
+// Portada de la canción actual de cada computadora; se pide una vez por canción.
+const arts = new Map();
+function artFor(key, t) {
+  const id = [t.app, t.title, t.artist, t.album].join('|');
+  const have = arts.get(key);
+  if (have?.id === id) return have.image;
+  const entry = { id, image: null };
+  arts.set(key, entry);
+  conns.ask(key, { k: 'music.art' }).then((r) => {
+    // La canción pudo cambiar mientras llegaba: se vuelve a pedir con la siguiente lectura.
+    if (r.key !== id) { if (arts.get(key) === entry) setTimeout(() => { if (arts.get(key) === entry) arts.delete(key); }, 2000); return; }
+    entry.image = r.image;
+    updateLive();
+  }).catch(() => {});
+  return null;
+}
+
+// Clima por ciudad. La computadora guarda la respuesta 15 minutos; si falla se reintenta en 1.
+const weathers = new Map();
+function weatherFor(place) {
+  const id = `${place.lat},${place.lon}`;
+  let w = weathers.get(id);
+  if (!w) weathers.set(id, w = { data: null, next: 0, error: false });
+  if (Date.now() >= w.next && conns.homeReady()) {
+    w.next = Date.now() + 60_000;
+    conns.askHome({ k: 'weather.get', lat: place.lat, lon: place.lon })
+      .then((r) => { w.data = r.weather; w.error = false; w.next = Date.now() + 15 * 60_000; })
+      .catch(() => { w.error = true; })
+      .finally(updateLive);
+  }
+  return w;
+}
+
+function paintWeather(el, b) {
+  const w = weatherFor(b.action.place).data;
+  const well = el.querySelector('.well');
+  if (!w || !well || b.image) return;
+  const [emoji] = weatherLook(w.code, w.day);
+  if (well.textContent !== emoji) well.textContent = emoji;
+}
+
+function mediaFromCard(b, cmd) {
+  if (editing) return;
+  haptic(10);
+  conns.run({ ...b, action: { type: 'media', cmd } }, { confirm: async () => false })
+    .then((rs) => { for (const r of rs) if (!r.ok) toast(`${r.agent.name}: ${r.error}`, true); }).catch((e) => toast(e.message, true));
+}
+
+function isMuteKey(a) { return a?.type === 'media' && Boolean(MUTE_STATE[a.cmd]); }
+
 function updateLive() {
   for (const { b, el } of liveKeys) {
-    if (b.action.type === 'stat') {
+    if (el.updateWidget) {
+      el.updateWidget(widgetData(b));
+    } else if (b.action.type === 'stat') {
+      if (b.action.metric === 'weather') paintWeather(el, b);
       const v = el.querySelector('.stat-value');
       const text = statText(b);
       if (v && v.textContent !== text) v.textContent = text;
+    } else if (hasState(b.action)) {
+      applyState(el, keyState(b.action, conns.integFor(b.action.type, b.target)));
+    } else if (isMuteKey(b.action)) {
+      applyMuted(el, b.action, conns.mutedFor(b.target, b.action.cmd), prefs.hints);
     } else {
       const slider = el.querySelector('.vol');
       const vol = conns.stateFor(b.target)?.state?.volume;
@@ -318,7 +401,9 @@ function updateLive() {
     }
   }
 }
-setInterval(() => { if (liveKeys.some(({ b }) => b.action.metric === 'clock')) updateLive(); }, 15_000);
+setInterval(() => { if (liveKeys.some(({ b }) => ['clock', 'weather', 'calendar'].includes(b.action.metric))) updateLive(); }, 15_000);
+// La barra de avance de la canción se mueve cada segundo.
+setInterval(() => { if (liveKeys.some(({ b, el }) => el.updateWidget && b.action.metric === 'music')) updateLive(); }, 1000);
 
 function wireVolume(el, button) {
   const slider = el.querySelector('.vol');
@@ -337,18 +422,39 @@ function wireVolume(el, button) {
   });
 }
 
+const askStep = (button) => (text, kind) => (kind === 'text' ? askText(text, { title: button.label }) : confirmModal(text, { title: button.label, okText: 'Sí' }));
+
+// Próximos eventos; los que traen enlace de reunión se abren en la computadora donde trabajas.
+function openAgenda(button) {
+  const events = conns.integFor('calendar', button.target);
+  if (!events) return toast('Configura tu calendario en el panel de la computadora, en Integraciones', true);
+  const next = upcoming(events);
+  const join = async (e) => {
+    try {
+      const rs = await conns.run({ label: e.title, target: 'focus', action: { type: 'open', target: e.link } }, { confirm: async () => false });
+      for (const r of rs) toast(r.ok ? `Abriendo la reunión en ${r.agent.name}` : r.error, !r.ok);
+    } catch (err) { toast(err.message, true); }
+  };
+  return openSheet(h('ul', { class: 'list' }, next.length ? next.map((e) => h('li', {},
+    h('span', { class: 'grow' }, h('div', { class: 't' }, e.title), h('div', { class: 's' }, [dayName(e.start), eventTime(e), e.place && !/^https?:/.test(e.place) ? e.place : '', e.cal].filter(Boolean).join(' · '))),
+    e.link ? h('button', { class: 'btn small accent', onclick: () => join(e) }, 'Entrar') : null))
+    : h('li', {}, h('span', { class: 'hint' }, 'Nada en los próximos 7 días.'))), { title: button.label });
+}
+
 async function press(el, button) {
   haptic(10);
   const type = button.action?.type;
   if (type === 'touchpad') return openTouchpad({ button, conns });
   if (type === 'windows') { showView(true, 1); renderPagebar(); return; }
   if (type === 'volume') return;
+  if (type === 'stat' && button.action.metric === 'calendar') return openAgenda(button);
+  if (type === 'stat' && integrationOf(button.action)) return toast(`${button.label}: ${statText(button)}`);
   if (type === 'stat') {
     const t = conns.stateFor(button.target);
     return toast(t ? `${button.label}: ${statText(button)} · ${t.agent.name}` : 'No hay ninguna computadora conectada', !t);
   }
   try {
-    const results = await conns.run(button, { confirm: (msg) => confirmModal(msg, { title: button.label || 'Confirmar', okText: 'Sí, ejecutar', danger: true }) });
+    const results = await conns.run(button, { confirm: (msg) => confirmModal(msg, { title: button.label || 'Confirmar', okText: 'Sí, ejecutar', danger: true }), ask: askStep(button) });
     if (results.length === 0) return;
     const failed = results.filter((r) => !r.ok);
     if (type === 'cycle' && failed.length === 0) { renderGrid(); el = els.grid.querySelector(`[data-id="${button.id}"]`) ?? el; }
@@ -414,6 +520,7 @@ function renderPagebar() {
 
 document.addEventListener('keydown', (e) => {
   if (!deck || document.querySelector('.scrim') || e.target.closest?.('input, textarea, select')) return;
+  if (editing && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); undo(); return; }
   const i = onWindows ? deck.pages.length : deck.pages.indexOf(currentPage());
   if (e.key === 'ArrowRight' && i === deck.pages.length - 1) { showView(true, 1); renderPagebar(); }
   else if (e.key === 'ArrowRight' && i < deck.pages.length - 1) goToPage(deck.pages[i + 1].id, 1);
@@ -430,6 +537,30 @@ function setEditing(v) {
 els.edit.addEventListener('click', () => setEditing(!editing));
 els.done.addEventListener('click', () => setEditing(false));
 
+// Deshacer: guarda cómo estaban los botones antes de cada cambio, venga de esta tablet, de otra o
+// de un asistente. Se olvida al cerrar la app.
+const undoStack = [];
+let undoing = false;
+function remember(before, after) {
+  if (!before || undoing || JSON.stringify(before) === JSON.stringify(after)) return;
+  undoStack.push(before);
+  if (undoStack.length > 30) undoStack.shift();
+  syncUndo();
+}
+function syncUndo() { $('edit-undo').hidden = undoStack.length === 0; }
+async function undo() {
+  const before = undoStack.pop();
+  if (!before || undoing) return;
+  undoing = true;
+  try {
+    await conns.saveDeck(before);
+    if (!currentPage() || !deck.pages.some((p) => p.id === pageId)) { pageId = deck.pages[0].id; render(); }
+    toast('Cambio deshecho');
+  } catch (e) { undoStack.push(before); toast(e.message, true); } finally { undoing = false; syncUndo(); }
+}
+const UNDO = { label: 'Deshacer', run: undo };
+$('edit-undo').addEventListener('click', undo);
+
 async function mutateDeck(fn) {
   const next = structuredClone(deck);
   fn(next);
@@ -437,7 +568,7 @@ async function mutateDeck(fn) {
   await conns.saveDeck(next);
 }
 
-const editorContext = () => ({ agents: conns.list(), osFor });
+const editorContext = () => ({ agents: conns.list(), osFor, findPlace: async (query) => (await conns.askHome({ k: 'weather.find', query })).places, options: (list, target) => conns.integOptions(list, target) });
 
 function addButton(page) {
   openAddSheet({
@@ -498,7 +629,7 @@ async function openAutomations(initialKey) {
   function edit(a, isNew) {
     const agent = conns.list().find((x) => x.key === key);
     openAutomationEditor({
-      automation: a, isNew, currentApp: agent?.live?.state?.app ?? null,
+      automation: a, isNew, currentApp: agent?.live?.state?.app ?? null, options: (list) => conns.integOptions(list, agent?.id),
       onSave: (saved) => save(isNew ? [...current, saved] : current.map((x) => (x.id === saved.id ? saved : x))),
       onDelete: async () => {
         if (await confirmModal(`Se eliminará “${a.name}”.`, { title: 'Eliminar automatización', okText: 'Eliminar', danger: true })) save(current.filter((x) => x.id !== a.id)).catch((e) => toast(e.message, true));
@@ -526,7 +657,7 @@ function editButton(page, button) {
       .then(() => toast('Botón duplicado')).catch((e) => toast(e.message, true)),
     onDelete: async () => {
       if (await confirmModal(`Se eliminará “${button.label || 'sin nombre'}”.`, { title: 'Eliminar botón', okText: 'Eliminar', danger: true })) {
-        mutateDeck((d) => withPage(d, (p, i) => p.buttons.splice(i, 1))).catch((e) => toast(e.message, true));
+        mutateDeck((d) => withPage(d, (p, i) => p.buttons.splice(i, 1))).then(() => toast('Botón eliminado', false, UNDO)).catch((e) => toast(e.message, true));
       }
     },
   });
@@ -577,7 +708,7 @@ function moveButton(fromId, buttonId, toId) {
     if (i < 0) return;
     const [b] = from.buttons.splice(i, 1);
     d.pages.find((p) => p.id === toId).buttons.push(b);
-  }).then(() => toast(`Movido a “${to?.name ?? 'otra página'}”`)).catch((e) => { toast(e.message, true); renderGrid(); });
+  }).then(() => toast(`Movido a “${to?.name ?? 'otra página'}”`, false, UNDO)).catch((e) => { toast(e.message, true); renderGrid(); });
 }
 
 function pickPageFor(page, button) {
@@ -610,7 +741,7 @@ function editPage(page) {
     }),
     onDelete: async () => {
       if (await confirmModal(`Se eliminará la página “${page.name}” con sus ${page.buttons.length} botones.`, { title: 'Eliminar página', okText: 'Eliminar', danger: true })) {
-        mutateDeck((d) => { d.pages = d.pages.filter((p) => p.id !== page.id); }).catch((e) => toast(e.message, true));
+        mutateDeck((d) => { d.pages = d.pages.filter((p) => p.id !== page.id); }).then(() => toast('Página eliminada', false, UNDO)).catch((e) => toast(e.message, true));
       }
     },
     onMove: (dir) => mutateDeck((d) => {
@@ -686,13 +817,15 @@ function openSettings() {
       const next = validateDeck(JSON.parse(await f.text()));
       if (await confirmModal(`Se reemplazarán todos tus botones por los de “${f.name}” (${next.pages.length} páginas).`, { title: 'Importar botones', okText: 'Reemplazar', danger: true })) {
         await conns.saveDeck(next);
-        toast('Botones importados');
+        toast('Botones importados', false, UNDO);
       }
     } catch (e) { toast(`No se pudo importar: ${e.message}`, true); }
     importInput.value = '';
   });
 
   const theme = segmented([['auto', 'Automático'], ['light', 'Claro'], ['dark', 'Oscuro']], prefs.theme, (v) => { prefs.theme = v; applyPrefs(); });
+  const look = segmented([['relief', 'Relieve'], ['color', 'Color']], prefs.look, (v) => { prefs.look = v; applyPrefs(); renderGrid(); });
+  const bg = segmented([['warm', 'Cálido'], ['violet', 'Violeta'], ['ocean', 'Océano'], ['plain', 'Liso']], prefs.bg, (v) => { prefs.bg = v; applyPrefs(); });
   const density = segmented([['s', 'Compacto'], ['m', 'Normal'], ['l', 'Grande']], prefs.density, (v) => { prefs.density = v; applyPrefs(); });
   const hints = segmented([['on', 'Mostrar'], ['off', 'Ocultar']], prefs.hints ? 'on' : 'off', (v) => { prefs.hints = v === 'on'; applyPrefs(); renderGrid(); });
   const auto = segmented([['on', 'Activado'], ['off', 'Desactivado']], prefs.autoPages ? 'on' : 'off', (v) => { prefs.autoPages = v === 'on'; applyPrefs(); });
@@ -703,6 +836,8 @@ function openSettings() {
   const sheet = openSheet([
     h('div', { class: 'section-title' }, 'Apariencia'),
     field('Tema', theme.element),
+    field('Estilo de las teclas', look.element, 'Color pinta todas las teclas de su color. En Relieve puedes elegir el color sólido tecla por tecla.'),
+    field('Fondo', bg.element),
     field('Tamaño de las teclas', density.element),
     field('Atajos debajo del nombre', hints.element, 'Muestra las teclas reales (⌘ C en Mac, Ctrl C en Windows) según la computadora en uso.'),
     field('Mantener la pantalla encendida', awake.element, 'Mientras ControlDeck esté abierto y a la vista, la tablet no se apaga sola.'),
@@ -751,6 +886,9 @@ function openSettings() {
       } }, icon('download', { size: 18 }), 'Exportar'),
       h('button', { class: 'btn', onclick: () => importInput.click() }, icon('upload', { size: 18 }), 'Importar'),
       importInput),
+    h('div', { class: 'section-title' }, 'Tablets viejas'),
+    h('p', { class: 'hint' }, 'El modo sencillo usa colores planos y sin animaciones. Sirve para tocar los botones; se editan en la app completa.'),
+    h('div', { class: 'actions', style: { justifyContent: 'flex-start', marginTop: '0' } }, h('a', { class: 'btn', href: '/simple' }, 'Abrir modo sencillo')),
     h('p', { class: 'hint' }, 'Consejo: en el navegador usa “Agregar a pantalla de inicio” para abrir ControlDeck como app a pantalla completa.'),
     supportSection(),
   ], { title: 'Ajustes', onClose: () => { settingsAgents = null; } });

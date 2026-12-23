@@ -5,6 +5,7 @@ export function createMockDriver({ os = 'mac' } = {}) {
   const calls = [];
   let clipboard = 'texto del portapapeles';
   let front = 'Simulado';
+  const audio = { volume: 50, muted: false, micMuted: false };
   const rec = (name) => async (arg) => { calls.push({ name, arg }); };
   return {
     os,
@@ -12,13 +13,18 @@ export function createMockDriver({ os = 'mac' } = {}) {
     hotkey: rec('hotkey'),
     text: rec('text'),
     open: rec('open'),
-    media: async (cmd, value) => { calls.push({ name: 'media', arg: value === undefined ? cmd : { cmd, value } }); },
+    media: async (cmd, value) => {
+      calls.push({ name: 'media', arg: value === undefined ? cmd : { cmd, value } });
+      if (cmd === 'mute') audio.muted = value ?? !audio.muted;
+      if (cmd === 'micmute') audio.micMuted = value ?? !audio.micMuted;
+    },
     power: rec('power'),
     runScript: rec('runScript'),
     frontmostApp: async () => front,
     setFrontmost(name) { front = name; },
-    volume: async () => 50,
-    nowPlaying: async () => 'Artista — Canción',
+    audio: async () => ({ ...audio }),
+    setAudio(next) { Object.assign(audio, next); },
+    nowPlaying: async () => ({ app: 'Simulado', title: 'Canción', artist: 'Artista', album: 'Disco', duration: 232, position: 107, playing: true }),
     battery: async () => ({ percent: 80, charging: true }),
     pointer: (ev) => { calls.push({ name: 'pointer', arg: ev }); },
     windows: [

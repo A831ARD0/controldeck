@@ -111,8 +111,12 @@ export function createWindowsDriver({ spawn = nodeSpawn, execFile = nodeExecFile
     hotkey: (combo) => call(buildCombo(combo)),
     text: (str) => call({ op: 'text', text: str }),
     open: ({ value }) => call({ op: 'open', target: value }),
-    media: (cmd, value) => (cmd === 'setvolume' ? call({ op: 'setvolume', value }) : call({ op: 'combo', mods: [], key: VK[cmd], extended: true })),
-    volume: async () => null,
+    media: (cmd, value) => {
+      if (cmd === 'setvolume') return call({ op: 'setvolume', value });
+      if (cmd === 'micmute' || (cmd === 'mute' && typeof value === 'boolean')) return call({ op: 'setmute', mic: cmd === 'micmute', value: value ?? null });
+      return call({ op: 'combo', mods: [], key: VK[cmd], extended: true });
+    },
+    audio: () => call({ op: 'audio' }),
     battery: async () => (await call({ op: 'battery' })) ?? null,
     // Los movimientos no esperan respuesta: el ayudante procesa en orden y los errores se ignoran.
     pointer(ev) { call(pointerRequest(ev)).catch(() => {}); },

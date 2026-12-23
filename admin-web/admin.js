@@ -11,7 +11,7 @@ if (fromHash) {
 const token = sessionStorage.getItem(TOKEN_KEY);
 const app = document.getElementById('app');
 
-const TYPE_LABELS = { hotkey: 'Atajos de teclado', text: 'Escribir texto', open: 'Abrir apps y páginas', media: 'Multimedia', power: 'Energía (bloquear, suspender, apagar)', script: 'Scripts de la carpeta de scripts', clipboard: 'Enviar y recibir lo copiado', wake: 'Encender otras computadoras', mouse: 'Mover el mouse (touchpad)', automations: 'Automatizaciones (por app o por hora)', window: 'Ver y acomodar ventanas', notifications: 'Mostrar en la tablet las notificaciones de esta computadora' };
+const TYPE_LABELS = { hotkey: 'Atajos de teclado', text: 'Escribir texto', open: 'Abrir apps y páginas', media: 'Multimedia', power: 'Energía (bloquear, suspender, apagar)', script: 'Scripts de la carpeta de scripts', clipboard: 'Enviar y recibir lo copiado', wake: 'Encender otras computadoras', mouse: 'Mover el mouse (touchpad)', automations: 'Automatizaciones (por app o por hora)', window: 'Ver y acomodar ventanas', notifications: 'Mostrar en la tablet las notificaciones de esta computadora', http: 'Mandar peticiones HTTP y webhooks', integrations: 'Integraciones (calendario, Home Assistant, OBS, Twitch, Discord)', mcp: 'Asistentes de IA (MCP): ver y editar los botones', mcpRun: 'Asistentes de IA (MCP): también ejecutar botones' };
 
 function h(tag, props = {}, ...children) {
   const el = document.createElement(tag);
@@ -155,6 +155,11 @@ function render() {
     tsBody ? optionalBox('tailscale', 'Usar fuera de casa con Tailscale', 'Conecta la tablet desde cualquier lugar, cifrado y con HTTPS', Boolean(ts?.serving), tsBody) : null,
     optionalBox('ai', 'Asistente de IA con Ollama', 'Describe una tecla con palabras y la arma un modelo de tu red', Boolean(s.ai?.url && s.ai?.model), aiCard));
 
+  const integrations = h('section', { class: 'card' },
+    h('h2', {}, 'Integraciones'),
+    h('p', { class: 'note first' }, 'Conecta otros servicios para usarlos en tus teclas. Las claves se guardan solo en esta computadora; la tablet no las recibe.'),
+    integrationForms(s).map(([id, title, summary, ok, body]) => optionalBox(id, title, summary, ok, body)));
+
   const links = supportLinks();
   const support = links.length ? h('section', { class: 'card support' },
     h('h2', {}, 'Apoya ControlDeck'),
@@ -190,7 +195,99 @@ function render() {
         h('td', {}, e.summary),
         h('td', { class: e.ok ? 'ok' : 'err' }, e.ok ? 'Hecho' : e.error))))));
 
-  app.replaceChildren(...[header, pending, checks, connect, devices, policyForm, optional, options, peers, log, support].filter(Boolean));
+  app.replaceChildren(...[header, pending, checks, connect, devices, policyForm, integrations, optional, options, peers, log, support].filter(Boolean));
+}
+
+// --- Integraciones ---------------------------------------------------------------------------
+
+// Lo escrito y los avisos sobreviven a que el panel se vuelva a dibujar.
+const drafts = new Map();
+const notes = new Map();
+function draft(id, props) {
+  const el = h('input', { type: 'text', spellcheck: 'false', autocomplete: 'off', ...props, value: drafts.get(id) ?? props.value ?? '' });
+  el.addEventListener('input', () => drafts.set(id, el.value));
+  return el;
+}
+function integrationForms(s) {
+  const I = s.integrations;
+  const call = async (id, path, body, busy, done) => {
+    notes.set(id, busy); render();
+    try {
+      await api(`/integrations/${path}`, body);
+      for (const k of [...drafts.keys()]) if (k.startsWith(`${id}.`)) drafts.delete(k);
+      notes.set(id, done);
+    } catch (e) { notes.set(id, e.message); }
+    openOptional.add(id);
+    lastJson = '';
+    document.activeElement?.blur?.();
+    refresh();
+  };
+  const f = (label, el) => h('label', { class: 'field' }, h('span', { class: 't' }, label), el);
+  const val = (id) => drafts.get(id);
+  const note = (id, extra) => [extra ? h('p', { class: 'err' }, extra) : null, notes.get(id) ? h('p', { class: 'note', role: 'status' }, notes.get(id)) : null];
+  const btn = (text, onclick, cls = 'primary') => h('button', { class: cls, onclick }, text);
+  const off = (id, name) => btn('Desconectar', () => { if (confirm(`¿Desconectar ${name}? Las teclas que lo usan dejarán de funcionar.`)) call(id, `${id}/remove`, {}, 'Desconectando…', 'Desconectado.'); }, 'danger');
+  const saved = (v) => (v ? 'Guardado; escribe solo para cambiarlo' : '');
+  const link = (href, text) => h('a', { href, target: '_blank', rel: 'noopener noreferrer' }, text);
+
+  const calendar = h('div', {},
+    h('p', { class: 'muted' }, 'Pega la dirección privada .ics de tu calendario. En Google: Configuración → tu calendario → “Dirección secreta en formato iCal”. En Outlook: Configuración → Calendarios compartidos → Publicar. En iCloud: comparte el calendario como público. Quien tenga esa dirección puede verlo.'),
+    I.calendar.list.length ? h('ul', { class: 'list' }, I.calendar.list.map((c) => h('li', {}, h('div', {}, h('div', { class: 't' }, c.name), h('div', { class: c.error ? 'err' : 's' }, c.error ?? c.host)),
+      btn('Quitar', () => call('calendar', 'calendar/remove', { id: c.id }, 'Quitando…', 'Calendario quitado.'), 'danger')))) : null,
+    f('Nombre', draft('calendar.name', { placeholder: 'Trabajo', maxlength: '40' })),
+    f('Dirección .ics', draft('calendar.url', { placeholder: 'https://…/basic.ics', type: 'password' })),
+    h('div', { class: 'row spaced' }, btn('Agregar calendario', () => call('calendar', 'calendar/add', { name: val('calendar.name'), url: val('calendar.url') }, 'Descargando…', 'Calendario agregado.'))), note('calendar'));
+
+  const ha = h('div', {},
+    h('p', { class: 'muted' }, 'En Home Assistant abre tu perfil → Seguridad → “Tokens de acceso de larga duración” y crea uno para ControlDeck.'),
+    f('Dirección', draft('ha.url', { value: I.ha.url, placeholder: 'http://homeassistant.local:8123' })),
+    f('Token', draft('ha.token', { type: 'password', placeholder: saved(I.ha.configured) })),
+    h('div', { class: 'row spaced' }, btn('Probar y guardar', () => call('ha', 'ha/save', { url: val('ha.url') ?? I.ha.url, token: val('ha.token') }, 'Probando la conexión…', 'Conectado.')), I.ha.configured ? off('ha', 'Home Assistant') : null), note('ha', I.ha.error));
+
+  const obs = h('div', {},
+    h('p', { class: 'muted' }, 'En OBS abre Herramientas → Ajustes del servidor WebSocket y actívalo. OBS usa de fábrica el puerto 4455, el mismo de ControlDeck: si los dos están en esta computadora, cambia el de OBS a 4460.'),
+    f('Dirección', draft('obs.url', { value: I.obs.url || 'ws://127.0.0.1:4460' })),
+    f('Contraseña', draft('obs.password', { type: 'password', placeholder: saved(I.obs.configured) })),
+    h('div', { class: 'row spaced' }, btn('Guardar y conectar', () => call('obs', 'obs/save', { url: val('obs.url') ?? (I.obs.url || 'ws://127.0.0.1:4460'), password: val('obs.password') }, 'Conectando…', '')), I.obs.configured ? off('obs', 'OBS') : null),
+    I.obs.connected ? h('p', { class: 'ok' }, 'Conectado con OBS.') : null, note('obs', I.obs.configured ? I.obs.error : null));
+
+  const twitch = h('div', {},
+    I.twitch.configured ? h('p', { class: 'ok' }, `Conectado como ${I.twitch.user}.`) : h('p', { class: 'muted' }, 'Registra una app gratis en ', link('https://dev.twitch.tv/console/apps', 'dev.twitch.tv/console'), ' (tipo de cliente: Público; URL de redirección: http://localhost) y pega aquí su Client ID.'),
+    f('Client ID', draft('twitch.clientId', { value: I.twitch.clientId })),
+    I.twitch.login ? h('p', { class: 'first' }, 'Abre ', link(I.twitch.login.url, 'esta página de Twitch'), ' y aprueba el código ', h('code', {}, I.twitch.login.userCode), '. Aquí se verá cuando quede conectado.') : null,
+    h('div', { class: 'row spaced' }, btn(I.twitch.configured ? 'Volver a conectar' : 'Conectar', () => call('twitch', 'twitch/connect', { clientId: val('twitch.clientId') ?? I.twitch.clientId }, 'Pidiendo un código…', '')), I.twitch.configured ? off('twitch', 'Twitch') : null), note('twitch', I.twitch.error));
+
+  const discord = h('div', {},
+    I.discord.connected ? h('p', { class: 'ok' }, 'Conectado con Discord.') : null,
+    h('p', { class: 'muted' }, 'Crea una app en ', link('https://discord.com/developers/applications', 'discord.com/developers'), ', en OAuth2 agrega la redirección ', h('code', {}, I.discord.redirect), ' y copia sus datos. Si Discord no te deja entrar, agrégate como tester de esa app. Discord debe estar abierto aquí; al conectar te pedirá permiso.'),
+    f('Application ID', draft('discord.clientId', { value: I.discord.clientId, inputmode: 'numeric' })),
+    f('Client Secret', draft('discord.clientSecret', { type: 'password', placeholder: saved(I.discord.configured) })),
+    h('div', { class: 'row spaced' }, btn(I.discord.configured ? 'Volver a conectar' : 'Conectar', () => call('discord', 'discord/connect', { clientId: val('discord.clientId') ?? I.discord.clientId, clientSecret: val('discord.clientSecret') }, 'Acepta el permiso en la ventana de Discord…', 'Conectado.')), I.discord.configured ? off('discord', 'Discord') : null), note('discord', I.discord.configured ? I.discord.error : null));
+
+  const http = h('div', {},
+    h('p', { class: 'muted' }, 'Las peticiones HTTP no necesitan configuración. Guarda aquí una credencial solo si el servicio la pide: se manda únicamente al sitio que indiques.'),
+    I.http.creds.length ? h('ul', { class: 'list' }, I.http.creds.map((c) => h('li', {}, h('div', {}, h('div', { class: 't' }, c.name), h('div', { class: 's' }, `${c.origin} · ${c.header}`)),
+      btn('Quitar', () => call('http', 'http/remove', { name: c.name }, 'Quitando…', 'Credencial quitada.'), 'danger')))) : null,
+    f('Nombre', draft('http.name', { placeholder: 'n8n', maxlength: '40' })),
+    f('Sitio', draft('http.url', { placeholder: 'https://n8n.ejemplo.com' })),
+    f('Cabecera', draft('http.header', { value: 'Authorization' })),
+    f('Valor', draft('http.value', { type: 'password', placeholder: 'Bearer …' })),
+    h('div', { class: 'row spaced' }, btn('Guardar credencial', () => call('http', 'http/add', { name: val('http.name'), url: val('http.url'), header: val('http.header') ?? 'Authorization', value: val('http.value') }, 'Guardando…', 'Credencial guardada.'))), note('http'));
+
+  const mcp = h('div', {},
+    h('p', { class: 'muted' }, 'Permite que un asistente como Claude vea y edite tus botones. Actívalo arriba, en “Qué pueden hacer las tablets aquí”, y agrega este servidor en la configuración MCP del asistente:'),
+    h('p', {}, h('code', {}, JSON.stringify({ mcpServers: { controldeck: s.mcpCommand } }))),
+    h('p', { class: 'note' }, 'Ejecutar botones es un permiso aparte. Los de energía y scripts nunca se ejecutan ni se crean así.'));
+
+  return [
+    ['calendar', 'Calendario', 'Próximos eventos y entrar a tus reuniones', I.calendar.configured, calendar],
+    ['ha', 'Home Assistant', 'Luces, enchufes, escenas y sensores', I.ha.configured, ha],
+    ['obs', 'OBS Studio', 'Escenas, transmisión, grabación y audio', I.obs.configured, obs],
+    ['twitch', 'Twitch', 'Clips, marcas, chat, título y espectadores', I.twitch.configured, twitch],
+    ['discord', 'Discord', 'Micrófono y audio con su estado real', I.discord.configured, discord],
+    ['http', 'HTTP y webhooks', 'Credenciales para tus peticiones', I.http.configured, http],
+    ['mcp', 'Asistentes de IA (MCP)', 'Que Claude edite tus botones', s.policy.allow.mcp, mcp],
+  ];
 }
 
 // Solicitudes de tablets esperando aprobación (en el panel y en la configuración guiada).
@@ -357,7 +454,7 @@ async function refresh() {
     const json = JSON.stringify(next);
     if (json === lastJson && app.firstElementChild?.className !== 'error-banner') return;
     // No redibujar mientras se escribe o se elige algo, para no perderlo.
-    if (document.activeElement?.matches('input[type=text], select')) return;
+    if (document.activeElement?.matches('input:not([type=checkbox]), select')) return;
     lastJson = json;
     state = next;
     render();

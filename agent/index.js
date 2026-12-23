@@ -12,6 +12,10 @@ import { createProtocol } from '../shared/protocol.js';
 import { openStore } from './store.js';
 import { createExecutor } from './executor.js';
 import { createAutomations } from './automations.js';
+import { createWeather } from './weather.js';
+import { createArtwork } from './artwork.js';
+import { createIntegrations } from './integrations/index.js';
+import { createMcp } from './mcp.js';
 import { createAssistant } from './ai.js';
 import { createPairingManager } from './pairing.js';
 import { createActivityMonitor, createHub } from './activity.js';
@@ -41,7 +45,7 @@ const listen = (server, port, host) => new Promise((resolve, reject) => {
 
 export async function startAgent({
   home, driver, port = 4455, adminPort = 4456, bind = '0.0.0.0', discovery: discoveryEnabled = true, discoveryPort,
-  pairingAttemptsPerIp = 6, sendWol, onQuit, autostart, tailscale: tailscaleOption, aiFetch, heartbeatMs = 20_000,
+  pairingAttemptsPerIp = 6, sendWol, onQuit, autostart, mcpCommand = { command: 'controldeck', args: ['--mcp'] }, tailscale: tailscaleOption, aiFetch, weatherFetch, integrationsFetch, integrationOptions, heartbeatMs = 20_000,
 } = {}) {
   const proto = createProtocol(nacl);
   const store = openStore({ home, proto });
@@ -50,7 +54,8 @@ export async function startAgent({
   const activity = createActivityMonitor({ driver, hub, onApp: (app) => automations.onApp(app) });
   const notifier = createNotifier({ driver, hub, store });
   const windowsWatch = createWindowsWatcher({ executor: { windowsSnapshot: () => executor.windowsSnapshot() } });
-  const executor = createExecutor({ driver, store, ...(sendWol ? { sendWol } : {}) });
+  const integrations = createIntegrations({ store, hub, options: integrationOptions, ...(integrationsFetch ? { fetchImpl: integrationsFetch } : {}) });
+  const executor = createExecutor({ driver, store, integrations, onMedia: () => { activity.refreshAudio(); activity.refreshMusic(); }, ...(sendWol ? { sendWol } : {}) });
   const automations = createAutomations({ store, executor, onNeedActivity: (v) => activity.needForAutomations(v) });
   const assistant = createAssistant({ store, ...(aiFetch ? { fetchImpl: aiFetch } : {}) });
   const pairing = createPairingManager({ attemptsPerIp: pairingAttemptsPerIp });
@@ -62,7 +67,12 @@ export async function startAgent({
   });
   let adminSeenAt = 0;
   const PAIRING_WINDOW_MS = 90_000;
-  const ctx = { proto, store, executor, pairing, hub, activity, discovery, automations, assistant, notifier, windowsWatch, os: osName, pairingOpen: () => Date.now() - adminSeenAt < PAIRING_WINDOW_MS };
+  const weather = createWeather(weatherFetch ? { fetchImpl: weatherFetch } : {});
+  const artwork = createArtwork({ driver, current: () => activity.track() });
+  const ctx = { integrations, weather, artwork, proto, store, executor, pairing, hub, activity, discovery, automations, assistant, notifier, windowsWatch, os: osName, pairingOpen: () => Date.now() - adminSeenAt < PAIRING_WINDOW_MS };
+
+  const mcp = createMcp({ store, executor, hub, activity, integrations, os: osName });
+  integrations.start();
 
   // --- Servidor de red local (tablets) -------------------------------------
   const lanFiles = loadStatic(LAN_ROUTES, readAsset);
@@ -148,6 +158,12 @@ export async function startAgent({
     return qrCache.get(url);
   }
 
+  function savePolicy(next) {
+    const saved = store.savePolicy(next);
+    integrations.policyChanged();
+    return saved;
+  }
+
   async function adminState() {
     const urls = lanAddresses().map((ip) => `http://${ip}:${lanPort}/`);
     const qr = urls[0] ? await qrFor(urls[0]) : null;
@@ -163,6 +179,8 @@ export async function startAgent({
       scriptsDir: store.scriptsDir,
       autostart: autostart ? autostart.status() : null,
       ai: store.getAi(),
+      integrations: integrations.adminState(),
+      mcpCommand,
       automations: store.getAutomations().length,
       canQuit: Boolean(onQuit),
       // Una computadora que ya tenía tablets antes de existir la configuración guiada no la ve.
@@ -200,7 +218,9 @@ export async function startAgent({
         hub.kickDevice(m[1]);
         return sendJson(res, ok ? 200 : 404, { ok });
       }
-      if (url.pathname === '/api/policy') return sendJson(res, 200, { ok: true, policy: store.savePolicy(body.policy) });
+      if (url.pathname === '/api/policy') return sendJson(res, 200, { ok: true, policy: savePolicy(body.policy) });
+      if (url.pathname === '/api/mcp') return sendJson(res, 200, await mcp.call(String(body.tool ?? ''), body.args ?? {}));
+      if ((m = /^\/api\/integrations\/([a-z]+)\/([a-z]+)$/.exec(url.pathname))) return sendJson(res, 200, { ok: true, result: await integrations.admin(m[1], m[2], body) ?? null });
       if (url.pathname === '/api/setup') { store.setSetupDone(body.done === true); return sendJson(res, 200, { ok: true }); }
       if (url.pathname === '/api/rename') { store.rename(body.name); return sendJson(res, 200, { ok: true }); }
       if (url.pathname === '/api/tailscale' && tailscale) { if (body.on === true) await tailscale.enable(); else await tailscale.disable(); return sendJson(res, 200, { ok: true, tailscale: await tailscaleState() }); }
@@ -232,6 +252,7 @@ export async function startAgent({
       clearInterval(heartbeat);
       clearInterval(tailnetTimer);
       automations.close();
+      integrations.close();
       activity.close();
       notifier.close();
       windowsWatch.close();
