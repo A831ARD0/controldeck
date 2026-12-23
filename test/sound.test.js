@@ -54,8 +54,10 @@ test('la acción solo acepta una dirección Bluetooth exacta', () => {
 
 test('escuchar aquí guarda solo sus dos opciones', () => {
   assert.deepEqual(validateAction({ type: 'listen' }), { type: 'listen' });
-  assert.deepEqual(validateAction({ type: 'listen', background: true, low: true, otro: 1 }), { type: 'listen', background: true, low: true });
-  assert.deepEqual(validateAction({ type: 'listen', background: 'si', low: false }), { type: 'listen' });
+  assert.deepEqual(validateAction({ type: 'listen', background: true, mode: 'music', otro: 1 }), { type: 'listen', background: true, mode: 'music' });
+  assert.deepEqual(validateAction({ type: 'listen', low: true }), { type: 'listen', mode: 'low' }, 'teclas guardadas con la 0.9.0');
+  assert.deepEqual(validateAction({ type: 'listen', low: true, mode: 'normal' }), { type: 'listen' });
+  assert.deepEqual(validateAction({ type: 'listen', background: 'si', mode: 'x' }), { type: 'listen' });
 });
 
 test('la tecla conecta, avisa el estado a la tablet y al volver a tocarla los suelta', async () => {
@@ -162,8 +164,8 @@ test('escuchar: con la red lenta comprime, luego salta sonido y se recupera al c
 });
 
 // Reproduce un tono con una red simulada y mide cortes, saltos bruscos y reserva.
-function simulate({ low, rate = 44100, outRate = 44100, seconds = 240, gap, drift = 1 }) {
-  const s = createSmoother({ outRate, low });
+function simulate({ mode, rate = 44100, outRate = 44100, seconds = 240, gap, drift = 1 }) {
+  const s = createSmoother({ outRate, mode });
   const frames = 1024, long = frames / rate;
   let seed = 7;
   const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
@@ -192,11 +194,15 @@ test('escuchar: el sonido es continuo y se adapta a una red irregular', () => {
   assert.ok(calm.jump < step * 1.1, 'sin saltos bruscos');
   // Como el Wi-Fi medido en un iPhone: casi siempre 140 ms sin nada, a veces 300.
   const wifi = (rnd) => (rnd() < 0.8 ? 0.06 + rnd() * 0.08 : 0.15 + rnd() * 0.15);
-  for (const low of [false, true]) {
-    const r = simulate({ low, gap: wifi });
+  for (const mode of ['normal', 'low']) {
+    const r = simulate({ mode, gap: wifi });
     assert.ok(r.late <= 3, `cortes en 2 minutos: ${r.late}`);
     assert.ok(r.ahead < 0.5 && r.jump < step * 3);
   }
+  // Música: ni un corte aunque la red se atore casi un segundo.
+  const music = simulate({ mode: 'music', gap: (rnd) => (rnd() < 0.9 ? 0.15 : 0.4 + rnd() * 0.5) });
+  assert.equal(music.cuts, 0);
+  assert.ok(music.ahead < 2 && music.jump < step * 1.1);
   // Relojes que no van exactamente igual y otra frecuencia de salida.
   for (const drift of [0.9997, 1.0003]) assert.ok(simulate({ drift, rate: 48000, gap: () => 0.02 }).cuts <= 1);
 });

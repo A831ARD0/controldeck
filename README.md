@@ -266,8 +266,10 @@ Dos teclas para el sonido de la Mac, en **+ Agregar → Multimedia**:
 **Escuchar aquí** manda el sonido de la Mac a la tablet o al teléfono, y de ahí a los audífonos que tenga conectados. La Mac se queda en silencio mientras tanto. Se prende y se apaga con el botón de audífonos de arriba, junto a la campana, o con una tecla.
 
 - Sirve para música. Llega con cerca de medio segundo de retraso, así que en videos y llamadas se nota; el botón y la tecla muestran cuánto es. Si la red va lenta, el sonido se comprime solo para no atrasarse más. No manda el micrófono.
-- Tiene dos opciones, en **Ajustes → Escuchar aquí** para el botón de arriba y al editarla para la tecla: **Intentar seguir con la pantalla bloqueada** y **Menos retraso (puede cortarse más)**. Con la segunda, en iPhone y iPad no suena si el modo silencio está activado.
-- Sin la primera opción, deja ControlDeck a la vista: al bloquear la pantalla o cambiar de app, el sonido se puede cortar.
+- Tiene tres modos, en **Ajustes → Escuchar aquí** para el botón de arriba y al editarla para la tecla. **Música** guarda 1 a 2 segundos para que casi no se corte, **Normal** queda en cerca de medio segundo y **Menos retraso** puede cortarse más; con este último, en iPhone y iPad no suena si el modo silencio está activado.
+- En modo Música puede mostrar la **letra** de lo que suena en Spotify o Música, línea por línea. Es opcional: la busca la computadora en [LRCLIB](https://lrclib.net) con el título, el artista, el disco y la duración.
+- **Intentar seguir con la pantalla bloqueada** es otra opción del mismo lugar.
+- Sin esa opción, deja ControlDeck a la vista: al bloquear la pantalla o cambiar de app, el sonido se puede cortar.
 - Necesita macOS 14.4 o posterior y la app instalada (no funciona con `npm start`). La primera vez macOS pide permiso para grabar el audio del sistema; si no se da, llega en silencio.
 - Se apaga en el panel con el permiso "Escuchar en la tablet el sonido de esta computadora".
 

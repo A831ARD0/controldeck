@@ -5,7 +5,7 @@ import { icon, ACTION_ICONS, LINE_ICONS, lineIcon } from './icons.js';
 import { renderKey } from './keyview.js';
 import { HERE_HINT } from './place.js';
 import { PRESET_CATEGORIES, SWATCHES, EMOJIS } from './presets.js';
-import { validateButton, parseKeys, formatKeys, MEDIA_CMDS, POWER_CMDS, LIMITS, STAT_METRICS, CYCLE_MAX, WINDOW_OPS, WINDOW_OP_NAMES, HTTP_METHODS, HA_OPS, OBS_OPS, OBS_NAMED, TWITCH_OPS, TWITCH_AD_SECONDS, DISCORD_OPS, CONDITIONS } from '/shared/actions.js';
+import { validateButton, parseKeys, formatKeys, MEDIA_CMDS, POWER_CMDS, LIMITS, LISTEN_MODES, LISTEN_MODE_HINT, listenMode, STAT_METRICS, CYCLE_MAX, WINDOW_OPS, WINDOW_OP_NAMES, HTTP_METHODS, HA_OPS, OBS_OPS, OBS_NAMED, TWITCH_OPS, TWITCH_AD_SECONDS, DISCORD_OPS, CONDITIONS } from '/shared/actions.js';
 
 const TYPES = [
   ['hotkey', 'Atajo'], ['text', 'Escribir texto'], ['open', 'Abrir'], ['media', 'Multimedia'],
@@ -457,14 +457,14 @@ export function openButtonEditor({ button, isNew, agents, osFor, findPlace, myPl
       }
       case 'listen': {
         const background = h('input', { type: 'checkbox', class: 'switch', checked: a.background === true });
-        const low = h('input', { type: 'checkbox', class: 'switch', checked: a.low === true });
-        for (const x of [background, low]) x.addEventListener('change', onAny);
-        readAction = () => ({ type: 'listen', ...(background.checked ? { background: true } : {}), ...(low.checked ? { low: true } : {}) });
+        const mode = segmented(LISTEN_MODES, listenMode(a), onAny);
+        background.addEventListener('change', onAny);
+        readAction = () => ({ type: 'listen', ...(background.checked ? { background: true } : {}), mode: mode.value });
         actionBox.replaceChildren(
           h('p', { class: 'hint' }, 'Al tocarla, el sonido de la Mac sale por esta tablet o teléfono, o por los audífonos que tenga conectados, y la Mac se queda en silencio. Va bien para música; en videos y llamadas se nota el retraso.'),
           h('label', { class: 'check-row' }, background, 'Intentar seguir con la pantalla bloqueada'),
-          h('label', { class: 'check-row' }, low, 'Menos retraso (puede cortarse más)'),
-          h('p', { class: 'hint' }, 'Con "Menos retraso", en iPhone y iPad no suena si el modo silencio está activado. Si cambias estas opciones mientras escuchas, apaga la tecla y vuelve a tocarla.'));
+          field('Para qué lo usas', mode.element, LISTEN_MODE_HINT),
+          h('p', { class: 'hint' }, 'Si cambias estas opciones mientras escuchas, apaga la tecla y vuelve a tocarla.'));
         break;
       }
       case 'windows':

@@ -250,6 +250,15 @@ button { font: inherit; color: inherit; }
 @keyframes toast-in { from { transform: translateY(12px) scale(.96); opacity: 0; } }
 @keyframes toast-out { to { transform: translateY(8px); opacity: 0; } }
 
+.lyrics-bar { flex: none; box-sizing: border-box; width: calc(100% - 36px); display: flex; align-items: center; gap: 10px; margin: 6px 18px 0; padding: 10px 14px; min-height: 44px; border: 0; border-radius: 14px; background: color-mix(in oklab, var(--accent) 12%, var(--surface)); color: var(--ink); font: 600 15px/1.3 var(--font); text-align: left; cursor: pointer; }
+.lyrics-bar[hidden] { display: none; }
+.lyrics-bar svg { flex: none; }
+.ly-line { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ly-list { position: relative; height: min(56vh, 520px); overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: 14px; }
+.ly-list p { margin: 0; font-size: 21px; line-height: 1.3; font-weight: 700; color: var(--ink-3); transition: color .25s ease; }
+.ly-list.is-plain p { font-size: 17px; font-weight: 500; color: var(--ink); }
+.ly-list p.now { color: var(--ink); }
+.ly-list p.hint { font-size: 14px; font-weight: 500; }
 .offline { display: none; align-items: center; gap: 10px; margin: 6px 18px 0; padding: 10px 14px; border-radius: 14px; background: color-mix(in oklab, var(--warn) 16%, var(--surface)); font-size: 14px; }
 .offline.show { display: flex; }
 

@@ -51,7 +51,7 @@ Una tablet emparejada puede escribir y usar atajos como si fuera el teclado de l
 
 ## Qué sale de la computadora
 
-Nada, salvo lo que se active: Open-Meteo (clima), `i.scdn.co` (portadas de Spotify), el servidor de cada calendario, Twitch (`id.twitch.tv` y `api.twitch.tv`), `discord.com` (solo para el permiso; lo demás es local), Home Assistant, OBS, las direcciones de tus teclas HTTP y el servidor de Ollama.
+Nada, salvo lo que se active: Open-Meteo (clima), `lrclib.net` (letra de la canción), `i.scdn.co` (portadas de Spotify), el servidor de cada calendario, Twitch (`id.twitch.tv` y `api.twitch.tv`), `discord.com` (solo para el permiso; lo demás es local), Home Assistant, OBS, las direcciones de tus teclas HTTP y el servidor de Ollama.
 
 ## Revisión antes de publicar el código (4 de noviembre de 2026)
 

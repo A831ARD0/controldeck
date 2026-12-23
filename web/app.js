@@ -10,12 +10,13 @@ import { openTouchpad } from './touchpad.js';
 import { createWindowsPanel } from './windows.js';
 import { createMonitorPanel } from './monitor.js';
 import { createListener } from './listen.js';
+import { createLyrics, LYRICS_HINT } from './lyrics.js';
 import { weatherLook } from './widgets.js';
 import { locate, createHere } from './place.js';
 import { matchVoice } from './voice.js';
 import { createKeepAwake } from './awake.js';
 import { createNotifCenter } from './notifs.js';
-import { validateDeck, pageForApp, MUTE_STATE } from '/shared/actions.js';
+import { validateDeck, pageForApp, MUTE_STATE, LISTEN_MODES, LISTEN_MODE_HINT, listenMode } from '/shared/actions.js';
 import { supportLinks, SUPPORT_TIERS } from '/shared/project.js';
 
 const $ = (id) => document.getElementById(id);
@@ -77,7 +78,7 @@ els.listen.addEventListener('click', () => { haptic(10); toggleListen({ target: 
 // Opciones del botón de arriba: las de Ajustes y, si no se han tocado, las de la primera tecla "Escuchar aquí".
 function listenOptions() {
   const a = prefs.listen ?? deck?.pages.flatMap((p) => p.buttons).find((b) => b.action?.type === 'listen')?.action;
-  return { background: a?.background === true, low: a?.low === true };
+  return { background: a?.background === true, mode: listenMode(a) };
 }
 // Al cambiarlas mientras suena, se vuelve a empezar con las nuevas.
 function setListenOptions(change) {
@@ -86,8 +87,25 @@ function setListenOptions(change) {
   const key = listener.key;
   if (key) { listener.stop(); listener.start(key, prefs.listen); }
 }
+// Letra de lo que se escucha en modo Música, a tiempo con lo que ya sonó aquí.
+let heardDelay = 0;
+createLyrics({ bar: $('lyrics-bar'), hooks: {
+  active: () => listener.music,
+  enabled: () => prefs.lyrics ?? null,
+  enable: () => { prefs.lyrics = true; applyPrefs(); },
+  track() {
+    const s = conns.list().find((a) => a.key === listener.key)?.live.state;
+    const t = s?.track;
+    if (!t?.title) return null;
+    if (listener.delay) heardDelay = listener.delay;
+    return { ...t, key: [t.app, t.title, t.artist, t.album].join('|'), position: t.position + (t.playing ? (Date.now() - s.at) / 1000 : 0) - heardDelay / 1000 };
+  },
+  load: () => conns.requestTo(listener.key, { k: 'lyrics.get' }),
+} });
+let wantedLyrics = false;
 function renderListenBtn() {
   if (!listener) return;
+  if (wantedLyrics !== listener.music) { wantedLyrics = listener.music; if (deck) syncWants(); }
   const on = listener.active;
   els.listen.hidden = !on && !conns.listenAgent('focus');
   els.listen.setAttribute('aria-pressed', String(on));
@@ -138,7 +156,7 @@ function showView(next, direction) {
 // Datos opcionales que pide esta tablet: los de sus teclas y, en Monitoreo, la música y el volumen.
 function syncWants() {
   if (!deck) return;
-  conns.setWants({ ...conns.wantsOf(deck), ...(view === 'monitor' ? { music: true, audio: true } : {}) });
+  conns.setWants({ ...conns.wantsOf(deck), ...(view === 'monitor' ? { music: true, audio: true } : {}), ...(listener?.music ? { music: true } : {}) });
 }
 
 // Las páginas de botones y las pestañas fijas forman una sola fila; se recorre deslizando.
@@ -923,7 +941,7 @@ function openSettings() {
 
   const yesNo = (on, set) => segmented([['on', 'Sí'], ['off', 'No']], on ? 'on' : 'off', (v) => set(v === 'on'));
   const listenBg = yesNo(listenOptions().background, (background) => setListenOptions({ background }));
-  const listenLow = yesNo(listenOptions().low, (low) => setListenOptions({ low }));
+  const listenModes = segmented(LISTEN_MODES, listenOptions().mode, (mode) => setListenOptions({ mode }));
 
   settingsAgents = h('ul', { class: 'list' });
   const sheet = openSheet([
@@ -939,8 +957,9 @@ function openSettings() {
 
     h('div', { class: 'section-title' }, 'Escuchar aquí'),
     h('p', { class: 'hint' }, 'El botón de audífonos de arriba manda el sonido de la Mac a esta tablet o teléfono. Mientras suena, muestra el retraso.'),
+    field('Letra de la canción', yesNo(prefs.lyrics === true, (v) => { prefs.lyrics = v; applyPrefs(); }).element, `En modo Música, muestra la letra de Spotify o Música debajo de la barra de arriba. ${LYRICS_HINT}`),
     field('Seguir con la pantalla bloqueada', listenBg.element, 'Lo intenta; no todos los dispositivos lo permiten.'),
-    field('Menos retraso', listenLow.element, 'Puede cortarse más. En iPhone y iPad no suena si el modo silencio está activado.'),
+    field('Para qué lo usas', listenModes.element, LISTEN_MODE_HINT),
 
     h('div', { class: 'section-title' }, 'Computadoras'),
     settingsAgents,

@@ -14,6 +14,10 @@ export const LIMITS = {
 };
 
 // Acciones que coordina la tablet entre varias computadoras (no las ejecuta un solo agente).
+// "Escuchar aquí": cuánto sonido se guarda por adelantado. Antes solo existía low (menos retraso).
+export const LISTEN_MODES = [['music', 'Música'], ['normal', 'Normal'], ['low', 'Menos retraso']];
+export const LISTEN_MODE_HINT = 'Música: 1 a 2 segundos de retraso y casi sin cortes. Normal: cerca de medio segundo. Menos retraso: puede cortarse más y, en iPhone y iPad, no suena si el modo silencio está activado.';
+export const listenMode = (a) => (a?.mode === 'music' || a?.mode === 'low' ? a.mode : a?.mode === undefined && a?.low === true ? 'low' : 'normal');
 export const TABLET_ACTIONS = ['clipboard', 'wake', 'cycle', 'stat', 'volume', 'touchpad', 'windows', 'listen'];
 export const STAT_METRICS = ['cpu', 'ram', 'battery', 'app', 'clock', 'music', 'weather', 'calendar', 'ha', 'twitch'];
 // Servicios que se configuran en el panel de una computadora. La tablet nunca ve sus claves.
@@ -324,7 +328,7 @@ export function validateAction(a, { inMulti = false } = {}) {
       return { type: 'headphones', device: a.device, name: str(a.name, 60, 'el nombre de los audífonos') };
     case 'listen':
       if (inMulti) throw new ActionError('Escuchar aquí no puede ir dentro de una secuencia');
-      return { type: 'listen', ...(a.background === true ? { background: true } : {}), ...(a.low === true ? { low: true } : {}) };
+      return { type: 'listen', ...(a.background === true ? { background: true } : {}), ...(listenMode(a) !== 'normal' ? { mode: listenMode(a) } : {}) };
     default:
       throw new ActionError('Tipo de acción desconocido');
   }

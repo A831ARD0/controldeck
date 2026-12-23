@@ -176,10 +176,12 @@ export function handleConnection(ws, ip, ctx) {
         case 'phones.list':
           return reply({ ok: true, list: await ctx.headphones.list() });
         case 'listen.start':
-          ctx.listen.add(session, { bin: p.bin === true });
+          ctx.listen.add(session, { bin: p.bin === true, music: p.music === true });
           return reply({ ok: true });
         case 'music.art':
           return reply({ ok: true, ...await ctx.artwork.get() });
+        case 'lyrics.get':
+          return reply({ ok: true, ...await ctx.lyrics.get() });
         case 'log.get':
           return reply({ ok: true, log: executor.getLog().slice(0, 50) });
         default:

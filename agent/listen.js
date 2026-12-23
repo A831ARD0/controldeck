@@ -10,11 +10,12 @@ const MAX_BUFFERED = 120_000; // con más que esto pendiente de salir, se salta 
 const TIGHT = 12; // trozos (unos 250 ms)
 const TIGHT_FOR = 30; // si sigue así durante estos trozos no es un hueco del Wi-Fi: la red no da, y se manda comprimido un rato
 const FULL = 45; // cerca de 1 s: se salta sonido hasta que se ponga al corriente
+const PATIENT = 3; // en modo Música la tablet guarda más de un segundo: se espera más antes de comprimir o saltar
 const SMALL_MS = 20_000;
 const MAX_RESTARTS = 5;
 
 export function createListen({ driver, store, restartMs = 300, silentMs = 10_000 }) {
-  const sessions = new Map(); // sesión → { bin, sent, acked, tight, smallUntil, skipping, state }
+  const sessions = new Map(); // sesión → { bin, wait, sent, acked, tight, smallUntil, skipping, state }
   let capture = null;
   let timer = null;
   let first = null; // espera del primer trozo: sin permiso de macOS no llega ninguno
@@ -35,8 +36,8 @@ export function createListen({ driver, store, restartMs = 300, silentMs = 10_000
       }
       const waiting = l.sent - l.acked;
       l.tight = waiting >= TIGHT ? l.tight + 1 : 0;
-      if (l.tight >= TIGHT_FOR) l.smallUntil = Date.now() + SMALL_MS;
-      l.skipping = waiting >= (l.skipping ? TIGHT : FULL);
+      if (l.tight >= TIGHT_FOR * l.wait) l.smallUntil = Date.now() + SMALL_MS;
+      l.skipping = waiting >= (l.skipping ? TIGHT : FULL * l.wait);
       if (l.skipping) continue;
       const small = Date.now() < l.smallUntil;
       l.state = small ? l.state ?? newSoundState() : null;
@@ -82,11 +83,11 @@ export function createListen({ driver, store, restartMs = 300, silentMs = 10_000
   }
 
   return {
-    add(session, { bin = false } = {}) {
+    add(session, { bin = false, music = false } = {}) {
       if (!allowed()) throw new ActionError('Esta computadora no permite escuchar su sonido. Actívalo en su panel.');
       const why = driver.captureAudio ? driver.captureProblem?.() : 'Por ahora solo se puede escuchar el sonido de una Mac';
       if (why) throw new ActionError(why);
-      sessions.set(session, { bin, sent: 0, acked: 0, tight: 0, smallUntil: 0, skipping: false, state: null });
+      sessions.set(session, { bin, wait: music ? PATIENT : 1, sent: 0, acked: 0, tight: 0, smallUntil: 0, skipping: false, state: null });
       if (!capture && !timer) { restarts = 0; start(); }
     },
     ack(session, n) {

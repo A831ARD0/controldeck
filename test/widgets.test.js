@@ -103,6 +103,6 @@ test('música: en pausa no cuenta como sonando, y la dirección de la portada no
   m.update(true);
   await new Promise((r) => setTimeout(r, 20));
   assert.equal(sent[0].music, '');
-  assert.deepEqual(sent[0].track, { app: 'Spotify', title: 'T', artist: 'A', album: 'D', duration: 100, playing: false, position: 12 });
+  assert.deepEqual(sent[0].track, { app: 'Spotify', title: 'T', artist: 'A', album: 'D', duration: 100, playing: false, position: 12.4 });
   m.close();
 });

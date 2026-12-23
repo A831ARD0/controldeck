@@ -13,6 +13,7 @@ export function createListener({ conns, onChange, onError }) {
   let ctx = null;
   let out = null; // a dónde va el sonido
   let smoother = null;
+  let music = false;
   let audio = null; // reproductor que lo mantiene con la pantalla bloqueada
   let offset = null;
   let bestRtt = Infinity;
@@ -47,18 +48,18 @@ export function createListener({ conns, onChange, onError }) {
     const mine = client = a.live.client;
     offset = null; bestRtt = Infinity; delays = []; delay = 0;
     askTime();
-    conns.requestTo(key, { k: 'listen.start', bin: true }).catch((e) => { if (client === mine && a.live.status === 'ready') stop(e.message); });
+    conns.requestTo(key, { k: 'listen.start', bin: true, music }).catch((e) => { if (client === mine && a.live.status === 'ready') stop(e.message); });
   }
 
   // Se llama directo desde el toque: el navegador solo deja empezar a sonar así.
-  function start(agentKey, { background = false, low = false } = {}) {
+  function start(agentKey, { background = false, mode = 'normal' } = {}) {
     key = agentKey; client = null;
-    loudAt = 0; startedAt = Date.now();
+    loudAt = 0; music = mode === 'music'; startedAt = Date.now();
     // 'playback' suena en iPhone y iPad aunque esté en silencio, pero agrega retraso.
-    category(low ? 'auto' : 'playback');
-    ctx = new (window.AudioContext ?? window.webkitAudioContext)({ latencyHint: 'interactive' });
+    category(mode === 'low' ? 'auto' : 'playback');
+    ctx = new (window.AudioContext ?? window.webkitAudioContext)({ latencyHint: mode === 'music' ? 'playback' : 'interactive' });
     ctx.resume().catch(() => {});
-    smoother = createSmoother({ outRate: ctx.sampleRate, low });
+    smoother = createSmoother({ outRate: ctx.sampleRate, mode });
     out = ctx.destination;
     if (background) {
       out = ctx.createMediaStreamDestination();
@@ -112,6 +113,7 @@ export function createListener({ conns, onChange, onError }) {
 
   return {
     get key() { return key; },
+    get music() { return key !== null && music; },
     get active() { return key !== null; },
     get delay() { return key && loudAt && Date.now() - loudAt < QUIET_MS ? delay : 0; },
     get background() { return audio !== null; },

@@ -85,6 +85,7 @@ export function unpackSound(bytes) {
 // con cada corte, según cuánto faltó, y se achica sola cuando sobra, yendo apenas más rápido (0.6 %, no se nota) en vez de
 // quitar pedazos. refill: con cuánto se empieza; margin: lo que debe sobrar en el peor momento.
 const NORMAL = { refill: 0.2, maxRefill: 0.7, margin: 0.1, maxMargin: 0.4 };
+const MUSIC = { refill: 1.2, maxRefill: 2, margin: 0.8, maxMargin: 1.5 };
 const LOW = { refill: 0.1, maxRefill: 0.45, margin: 0.04, maxMargin: 0.14 };
 const WINDOW_S = 2;
 const WINDOWS = 45; // recuerda los tirones de los últimos 90 s
@@ -94,8 +95,8 @@ const FAST = 1.006;
 const SLOW = 0.996;
 const BLEND_S = 0.006;
 
-export function createSmoother({ outRate, low = false }) {
-  const mode = low ? LOW : NORMAL;
+export function createSmoother({ outRate, mode: name = 'normal' }) {
+  const mode = { music: MUSIC, low: LOW }[name] ?? NORMAL;
   let next = 0; // cuadro de salida donde sigue el sonido (0: hay que empezar)
   let started = false;
   let hist = [new Float32Array(3), new Float32Array(3)]; // últimas muestras, para unir los trozos

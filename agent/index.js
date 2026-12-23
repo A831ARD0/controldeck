@@ -12,6 +12,7 @@ import { createProtocol } from '../shared/protocol.js';
 import { openStore } from './store.js';
 import { createExecutor } from './executor.js';
 import { createAutomations } from './automations.js';
+import { createLyrics } from './lyrics.js';
 import { createWeather } from './weather.js';
 import { createArtwork } from './artwork.js';
 import { createIntegrations } from './integrations/index.js';
@@ -48,7 +49,7 @@ const listen = (server, port, host) => new Promise((resolve, reject) => {
 
 export async function startAgent({
   home, driver, port = 4455, adminPort = 4456, bind = '0.0.0.0', discovery: discoveryEnabled = true, discoveryPort,
-  pairingAttemptsPerIp = 6, sendWol, onQuit, autostart, mcpCommand = { command: 'controldeck', args: ['--mcp'] }, tailscale: tailscaleOption, aiFetch, weatherFetch, integrationsFetch, integrationOptions, heartbeatMs = 20_000,
+  pairingAttemptsPerIp = 6, sendWol, onQuit, autostart, mcpCommand = { command: 'controldeck', args: ['--mcp'] }, tailscale: tailscaleOption, aiFetch, weatherFetch, lyricsFetch, integrationsFetch, integrationOptions, heartbeatMs = 20_000,
 } = {}) {
   const proto = createProtocol(nacl);
   const store = openStore({ home, proto });
@@ -75,7 +76,8 @@ export async function startAgent({
   const PAIRING_WINDOW_MS = 90_000;
   const weather = createWeather(weatherFetch ? { fetchImpl: weatherFetch } : {});
   const artwork = createArtwork({ driver, current: () => activity.track() });
-  const ctx = { integrations, weather, artwork, proto, store, executor, pairing, hub, activity, discovery, automations, assistant, notifier, windowsWatch, monitor, headphones, listen: listening, os: osName, pairingOpen: () => Date.now() - adminSeenAt < PAIRING_WINDOW_MS };
+  const lyrics = createLyrics({ current: () => activity.track(), ...(lyricsFetch ? { fetchImpl: lyricsFetch } : {}) });
+  const ctx = { integrations, weather, lyrics, artwork, proto, store, executor, pairing, hub, activity, discovery, automations, assistant, notifier, windowsWatch, monitor, headphones, listen: listening, os: osName, pairingOpen: () => Date.now() - adminSeenAt < PAIRING_WINDOW_MS };
 
   const mcp = createMcp({ store, executor, hub, activity, integrations, os: osName });
   integrations.start();

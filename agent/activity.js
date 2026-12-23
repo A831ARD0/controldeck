@@ -70,7 +70,7 @@ export function createActivityMonitor({ driver, hub, intervalMs = 1500, onApp = 
     const now = position + (playing ? (Date.now() - at) / 1000 : 0);
     return {
       music: playing ? [artist, title].filter(Boolean).join(' — ').slice(0, 120) : '',
-      track: { app, title, artist, album, duration, playing, position: Math.round(Math.min(now, duration || now)) },
+      track: { app, title, artist, album, duration, playing, position: Math.round(Math.min(now, duration || now) * 10) / 10 },
     };
   }
 
