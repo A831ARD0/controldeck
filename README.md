@@ -121,6 +121,7 @@ node bin/controldeck.js --instalar
 --no-open          No abrir el panel automáticamente
 --instalar         Abrirse solo al iniciar sesión
 --desinstalar      Dejar de abrirse al iniciar sesión
+--mcp              Servidor MCP por entrada estándar, para asistentes de IA
 --panel            Abrir el panel del agente que ya está corriendo
 --diagnostico      Revisar permiso de Accesibilidad, firewall y red
 ```
@@ -135,7 +136,8 @@ Datos guardados en `~/Library/Application Support/ControlDeck` (Mac) o `%APPDATA
 | Mantener presionada una tecla | Abre su editor directamente. |
 | Deslizar a los lados | Cambia de página. Las páginas también están en la barra de abajo. |
 | ✎ Editar | Muestra el modo edición: toca una tecla para cambiarla o arrástrala para moverla. Para pasarla a otra página, suéltala sobre el nombre de esa página en la barra de abajo, o usa **Mover a otra página** en su editor. Los nombres de las páginas en la barra de abajo también se arrastran para cambiar el orden. |
-| + Agregar | Abre más de 40 plantillas (General, Navegador, Reuniones, Excel, Multimedia, Sistema) o crea una desde cero. |
+| + Agregar | Abre las plantillas (General, Reuniones, Excel, Multimedia, Streaming, Casa y web…) o crea una desde cero. |
+| Deshacer | En modo edición, regresa los últimos 30 cambios (también Ctrl/Cmd + Z). Incluye los hechos desde otra tablet o por un asistente. Se olvida al cerrar la app. |
 
 - Debajo del nombre, cada tecla muestra el atajo real según la computadora en uso: ⌘ C en Mac y Ctrl C en Windows.
 - La barra de arriba muestra cada computadora, su estado y la app que tiene al frente. La que estás usando se marca en azul.
@@ -144,6 +146,68 @@ Datos guardados en `~/Library/Application Support/ControlDeck` (Mac) o `%APPDATA
 - **Comandos de voz** (abriendo la app por Tailscale/HTTPS): toca 🎤 y di el nombre de una tecla ("copiar") o "página multimedia".
 - **Pantalla encendida:** mientras ControlDeck está abierto y a la vista, la tablet no se apaga sola (Ajustes). Usa el bloqueo de pantalla del navegador y, donde no existe (HTTP en la red local o iPad con iPadOS anterior a 18.4), un video negro diminuto y sin sonido que empieza con el primer toque.
 - **Páginas automáticas:** en modo edición toca el nombre de una página y asóciale apps (por ejemplo “Excel”). Cuando esa app pase al frente en la computadora en uso, la tablet abre esa página sola.
+
+## Tarjetas y apariencia
+
+En el editor de cada tecla, **Apariencia** tiene:
+
+- **Tamaño:** Normal, Ancha (2×1), Alta (1×2) o Grande (2×2).
+- **Estilo:** Relieve o Color sólido. En Ajustes, **Estilo de las teclas → Color** pinta todas.
+- **Íconos de trazo**, además de los emojis y las imágenes.
+
+En Ajustes también se elige el **fondo**: Cálido, Violeta, Océano o Liso.
+
+Los datos en vivo que no son de tamaño Normal se ven como tarjeta (listas en **+ Agregar → Controles**):
+
+| Tarjeta | Qué muestra |
+| --- | --- |
+| Música | Portada, canción, avance y controles. Solo en Mac, con Música o Spotify. |
+| Clima | Temperatura actual y los próximos 3 días de la ciudad que elijas o de tu ubicación. |
+| Procesador y memoria | Gráfica de los últimos minutos. |
+| Hora | Reloj con la fecha. |
+| Calendario | Próximos eventos. Al tocarla se abre la lista, con **Entrar** para las reuniones por videollamada. |
+
+**Qué sale a internet:** solo lo que uses. Las [integraciones](#integraciones) hablan directo con cada servicio desde tu computadora. La tarjeta de clima consulta [Open-Meteo](https://open-meteo.com/) (datos con licencia CC BY 4.0; gratis para uso no comercial) desde la computadora principal, con el nombre de la ciudad al buscarla y sus coordenadas redondeadas a 1 km. **Usar mi ubicación** es opcional: la redondea en la tablet antes de mandarla, y necesita abrir ControlDeck por su dirección segura (https, ver [Tailscale](#opcional-usarlo-con-tailscale-fuera-de-casa-y-con-https)). La de música baja la portada del servidor de imágenes de Spotify cuando suena Spotify.
+
+## Integraciones
+
+Se conectan en el panel de la computadora → **Integraciones**. Las claves se guardan solo ahí; la tablet recibe únicamente el estado. Las teclas están en **+ Agregar → Streaming** y **Casa y web**.
+
+| Integración | Qué hace | Qué necesitas |
+| --- | --- | --- |
+| Calendario | Próximos 7 días y entrar a reuniones | La dirección privada `.ics` de Google, Outlook o iCloud. Se actualiza cada 10 minutos |
+| Home Assistant | Luces, enchufes, persianas, escenas y sensores, con su estado real | Dirección y un token de acceso de larga duración |
+| OBS Studio 28+ | Escena al aire, transmitir, grabar, pausar, repetición, cámara virtual y silenciar fuentes | Activar su servidor WebSocket |
+| Twitch | Clip, marca, chat, título, anuncio y espectadores | Client ID de una app gratis (tipo Público) en dev.twitch.tv; se aprueba con un código |
+| Discord | Silenciar y ensordecer, con el estado real | Application ID y Client Secret de una app tuya, con la redirección `http://localhost`, y Discord abierto |
+| HTTP y webhooks | GET, POST, PUT, PATCH o DELETE a n8n, Zapier, IFTTT o tu propio servidor | Nada; si el sitio pide clave, guárdala como credencial |
+
+- **Puerto de OBS:** OBS usa de fábrica el 4455, el mismo de ControlDeck. Si están en la misma computadora, cambia el de OBS a 4460.
+- **Home Assistant:** cerraduras y alarmas no se pueden controlar, a propósito.
+- **OBS:** terminar una transmisión en vivo pide confirmación.
+- **Discord:** el silencio dura mientras ControlDeck siga conectado; al cerrarlo, Discord regresa el micrófono a como estaba. Discord limita el acceso a los testers de tu app: si no te deja entrar, agrégate como tester.
+- **HTTP:** la tecla solo dice si salió bien; la respuesta no llega a la tablet y no se siguen redirecciones. Lo que escribas en la tecla (dirección y contenido) sí se incluye al exportar los botones.
+
+## Condiciones y preguntas
+
+Una tecla de **Secuencia** puede decidir y preguntar:
+
+- **Si…** ejecuta los pasos siguientes solo si se cumple: app al frente, micrófono o sonido silenciado, música sonando, OBS en vivo o grabando, o un dispositivo de Home Assistant encendido. **Si no** y **Fin de la condición** son opcionales. Una condición no va dentro de otra.
+- Si no se puede saber el estado, la secuencia se detiene ahí.
+- **Preguntar** pide un sí o un texto antes de empezar. El texto se usa en los pasos siguientes con `{respuesta}`. Las automatizaciones no pueden preguntar.
+
+## Modo sencillo (tablets viejas)
+
+Si el navegador es muy viejo para la app completa, ControlDeck abre solo `http://<ip>:4455/simple`: los mismos botones y estados, sin editor, touchpad, ventanas ni notificaciones. También se abre desde Ajustes. Si cambias `web-simple/` o los módulos que usa, corre `npm run build:simple`.
+
+## Asistentes de IA por MCP (opcional)
+
+Un asistente como Claude puede ver y editar tus botones. Está apagado de fábrica:
+
+1. En el panel, activa **Asistentes de IA (MCP): ver y editar los botones**.
+2. Copia la configuración de **Integraciones → Asistentes de IA (MCP)** en tu asistente. ControlDeck debe estar abierto.
+
+Ejecutar botones es un permiso aparte, también apagado. Los de energía y los scripts nunca se crean ni se ejecutan por esta vía.
 
 ## Asistente de IA (opcional)
 
@@ -177,6 +241,38 @@ También hay teclas listas en **+ Agregar → Ventanas** ("A la izquierda", "Max
 
 En Mac necesita el permiso de Accesibilidad. Para las pestañas, la primera vez macOS pregunta si ControlDeck puede controlar cada navegador. Hay que aceptar en la Mac; mientras no se acepta, las ventanas salen sin pestañas. Con la pantalla bloqueada la lista sale vacía. Las ventanas de otros escritorios (Spaces) pueden no aparecer.
 
+## Monitoreo
+
+La pestaña **Monitoreo**, junto a Ventanas, es un tablero para dejar a la vista: la canción que suena con sus controles, la hora, el clima, el volumen deslizable con su botón de silencio y cómo va la computadora.
+
+- **Procesador** (total y por núcleo), **memoria**, **gráficos**, **red** (bajada y subida), **disco** y **batería**, con gráfica de los últimos 2 minutos donde aplica.
+- **Apps que más usan** el procesador, con su memoria. El porcentaje es de toda la computadora, no de un núcleo.
+- Con varias computadoras, arriba eliges cuál ver.
+
+Las lecturas llegan cada 2 segundos y solo mientras la pestaña está a la vista; al salir, la computadora deja de leerlas. La tarjeta de gráficos solo aparece en Mac, la de batería en equipos que la tienen, y no se muestra la temperatura.
+
+## Audífonos y sonido
+
+Dos teclas para el sonido de la Mac, en **+ Agregar → Multimedia**:
+
+**Audífonos a la Mac** conecta por Bluetooth los audífonos que elijas y pasa ahí el sonido y el micrófono de la Mac. Al tocarla otra vez los suelta, para usarlos en el iPhone o el iPad. La tecla muestra si están en la Mac.
+
+- Antes tienen que estar emparejados con esa Mac (Configuración del Sistema → Bluetooth), fuera del estuche y cerca.
+- La primera vez macOS pregunta si ControlDeck puede usar Bluetooth.
+- Al soltarlos, según el modelo, se reconectan solos al otro aparato o hay que elegirlos ahí.
+- Tenerlos en los dos aparatos a la vez depende de que los audífonos admitan dos conexiones.
+- Mientras una app usa el micrófono de unos audífonos Bluetooth, el sonido baja de calidad. Es normal en todos.
+
+**Escuchar aquí** manda el sonido de la Mac a la tablet o al teléfono, y de ahí a los audífonos que tenga conectados. La Mac se queda en silencio mientras tanto. Se prende y se apaga con el botón de audífonos de arriba, junto a la campana, o con una tecla.
+
+- Sirve para música. Llega con cerca de medio segundo de retraso, así que en videos y llamadas se nota; el botón y la tecla muestran cuánto es. Si la red va lenta, el sonido se comprime solo para no atrasarse más. No manda el micrófono.
+- Tiene dos opciones, en **Ajustes → Escuchar aquí** para el botón de arriba y al editarla para la tecla: **Intentar seguir con la pantalla bloqueada** y **Menos retraso (puede cortarse más)**. Con la segunda, en iPhone y iPad no suena si el modo silencio está activado.
+- Sin la primera opción, deja ControlDeck a la vista: al bloquear la pantalla o cambiar de app, el sonido se puede cortar.
+- Necesita macOS 14.4 o posterior y la app instalada (no funciona con `npm start`). La primera vez macOS pide permiso para grabar el audio del sistema; si no se da, llega en silencio.
+- Se apaga en el panel con el permiso "Escuchar en la tablet el sonido de esta computadora".
+
+Por ahora las dos son solo para Mac.
+
 ## Notificaciones
 
 La campana de arriba muestra las notificaciones que llegan a tus computadoras mientras la tablet está conectada:
@@ -196,19 +292,20 @@ En Mac se leen los avisos en pantalla con el permiso de Accesibilidad; el nombre
 | Atajo | `mod+shift+s`, `alt+f4`, `f13` | `mod` = Ctrl en Windows y Cmd en Mac. Se puede definir un atajo distinto por sistema. |
 | Escribir texto | `Saludos, {fecha}` | Variables `{fecha}`, `{hora}`, `{portapapeles}`. |
 | Abrir | `https://…`, `Microsoft Excel`, `/ruta/archivo` | Solo URLs `http`, `https` y `mailto`. Si la página ya está abierta en el navegador, se muestra esa pestaña en vez de abrir otra (se puede desactivar en la tecla: "Abrir siempre una pestaña nueva"). |
-| Multimedia | reproducir/pausa, siguiente, anterior, volumen, silencio | |
+| Multimedia | reproducir/pausa, siguiente, anterior, volumen, silencio, micrófono | Silencio y Micrófono muestran el **estado real**: la tecla se pone roja y dice "Silenciado" aunque lo hayas cambiado desde la computadora. Micrófono apaga el micrófono predeterminado de todo el sistema, no el botón de Zoom o Teams. Con "Todas las computadoras", quedan todas iguales. |
 | Energía | bloquear, suspender, reiniciar, apagar | Siempre pide confirmación. |
 | Script | `respaldo` | Solo archivos de la carpeta `scripts` del agente. Desactivado por defecto. |
-| Secuencia | varios pasos con pausas | Hasta 32 pasos. |
+| Secuencia | varios pasos con pausas, condiciones y preguntas | Hasta 32 pasos. |
 | Pasar lo copiado | de la computadora en uso a las demás | Opción de pegarlo al llegar. Máximo 1 MB de texto. |
 | Encender otra | despierta una computadora dormida | Necesita Wake-on-LAN activado en esa computadora y otra encendida en la misma red. |
 | Varios estados | Presentación: Iniciar → Terminar | Cada toque ejecuta el siguiente estado; la tecla muestra en cuál va. Hasta 8. |
-| Dato en vivo | procesador, memoria, batería, app al frente, hora, música sonando | Se actualiza cada pocos segundos. |
+| Dato en vivo | procesador, memoria, batería, app al frente, hora, música, clima, calendario, Home Assistant, espectadores de Twitch | Se actualiza solo. En tamaño Ancha, Alta o Grande se ve como tarjeta. |
 | Deslizador de volumen | volumen exacto de 0 a 100 | En Windows se ajusta en pasos de 2 %. |
 | Touchpad | la tablet como mouse | Un dedo mueve, tocar hace clic, dos dedos hacen clic derecho o desplazan. Permiso "Mover el mouse" en el panel. |
 | Teclado | escribir con el teclado de la tablet | Dentro del touchpad (botón ⌨️ Teclado) o como tecla propia. Manda lo escrito como texto, y borrar, Enter, Tab, flechas y Esc como teclas. Permisos "Escribir texto" y "Atajos". |
 | Acomodar ventana | mitad izquierda/derecha/arriba/abajo, centro, maximizar, minimizar | Sobre la ventana activa. |
 | Lista de ventanas | abre el panel de ventanas | |
+| HTTP, Home Assistant, OBS, Twitch, Discord | ver [Integraciones](#integraciones) | Permisos “Mandar peticiones HTTP” e “Integraciones” en el panel. |
 
 **Scripts:** pon el archivo en la carpeta `scripts` que muestra el panel (`.sh`, `.command`, `.applescript` o `.scpt` en Mac; `.ps1`, `.bat` o `.cmd` en Windows) y activa "Scripts" en el panel. La tablet solo puede pedir el script por nombre: no puede mandar comandos.
 
@@ -255,11 +352,12 @@ CONTROLDECK_WIN_HOST=mi-pc npm run release:win   # dist/ControlDeck-Setup-<versi
 npm test
 ```
 
-Son 94 pruebas: protocolo criptográfico, validación de acciones, controladores de Mac y Windows (con procesos simulados), ventanas, pestañas, notificaciones y pruebas de punta a punta con el agente real.
+Son 115 pruebas: integraciones (con servicios simulados), MCP, protocolo criptográfico, validación de acciones, controladores de Mac y Windows (con procesos simulados), ventanas, pestañas, notificaciones y pruebas de punta a punta con el agente real.
 
 ## Estado y límites conocidos
 
 - **Probado en equipos reales:** Mac (macOS 26) y una PC con Windows 11, con un iPad: emparejamiento, teclas, texto, multimedia, mouse, ventanas y pestañas, notificaciones, varias computadoras a la vez, Tailscale, el instalador de Windows (instalar y desinstalar) y la app de Mac firmada con modo reforzado.
+- **Probado solo con servicios simulados:** las integraciones con OBS, Home Assistant, Twitch, Discord y calendarios. El modo sencillo se probó en un navegador actual, no en una tablet vieja.
 - **Música en Mac:** reproducir, anterior y siguiente controlan directo Música o Spotify (la que esté sonando, si no la que esté en pausa). La primera vez macOS pregunta si ControlDeck puede controlarla. Con otra app (por ejemplo YouTube en el navegador) se usa la tecla multimedia del sistema.
 - **macOS:** escribir texto con caracteres no ingleses depende de la distribución del teclado. Las teclas F21 a F24 y Print Screen no existen en Mac.
 - **Windows:** si la ventana activa corre como administrador, Windows ignora las teclas salvo que el agente también corra como administrador. Las pestañas del navegador se reconocen por su título (Windows no da la dirección de cada pestaña).
@@ -270,9 +368,12 @@ Son 94 pruebas: protocolo criptográfico, validación de acciones, controladores
 ```
 bin/controldeck.js      Arranque del agente
 agent/                  Servidores, sesiones, emparejamiento, ejecutor, descubrimiento
+agent/integrations/     HTTP, calendario, Home Assistant, OBS, Twitch y Discord
+agent/mcp.js            Servidor MCP
 agent/drivers/          macOS (osascript), Windows (ayudante PowerShell + SendInput), simulado
 shared/                 Protocolo cifrado, validación de acciones y cliente (tablet y pruebas)
 web/                    App de tablet (app.js, editor.js, keyview.js, presets.js, icons.js)
+web-simple/             Modo sencillo (se compila a web/simple.bundle.js)
 admin-web/              Panel de administración
 scripts/                Compilación e instaladores
 test/                   Pruebas

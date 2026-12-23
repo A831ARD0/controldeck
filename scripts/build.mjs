@@ -99,7 +99,9 @@ function infoPlist(hasIcon) {
   <key>LSUIElement</key><true/>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSAppleEventsUsageDescription</key><string>ControlDeck usa System Events para mandar los atajos y el texto que tocas en la tablet.</string>
-  <key>NSLocalNetworkUsageDescription</key><string>ControlDeck recibe las conexiones de tus tablets en la red local.</string>${hasIcon ? '\n  <key>CFBundleIconFile</key><string>AppIcon</string>' : ''}
+  <key>NSLocalNetworkUsageDescription</key><string>ControlDeck recibe las conexiones de tus tablets en la red local.</string>
+  <key>NSBluetoothAlwaysUsageDescription</key><string>ControlDeck conecta y suelta los audífonos que elijas en una tecla.</string>
+  <key>NSAudioCaptureUsageDescription</key><string>ControlDeck manda el sonido de esta Mac a tu tablet o teléfono cuando tocas “Escuchar aquí”.</string>${hasIcon ? '\n  <key>CFBundleIconFile</key><string>AppIcon</string>' : ''}
 </dict>
 </plist>
 `;
@@ -132,6 +134,18 @@ function signApp(app) {
   sh('codesign', ['--verify', '--deep', '--strict', app]);
 }
 
+// Programa que captura el sonido para "Escuchar aquí". Sin las herramientas de Xcode la app se arma
+// igual y esa opción avisa que no está disponible.
+function buildAudioHelper(output) {
+  step('Compilando la captura de sonido');
+  try {
+    sh('xcrun', ['swiftc', '-O', '-target', `${process.arch === 'arm64' ? 'arm64' : 'x86_64'}-apple-macos14.4`, path.join(ROOT, 'native', 'audio-tap.swift'), '-o', output]);
+  } catch (err) {
+    fs.rmSync(output, { force: true });
+    console.warn(`  Sin "Escuchar aquí": ${String(err.stderr || err.message).trim().split('\n')[0]}`);
+  }
+}
+
 async function buildMac(main) {
   const app = path.join(DIST, 'ControlDeck.app');
   const macos = path.join(app, 'Contents', 'MacOS');
@@ -139,6 +153,7 @@ async function buildMac(main) {
   fs.mkdirSync(macos, { recursive: true });
   fs.mkdirSync(resources, { recursive: true });
   await buildExecutable(main, path.join(macos, 'ControlDeck'));
+  buildAudioHelper(path.join(macos, 'controldeck-audio'));
   step('Armando ControlDeck.app');
   fs.writeFileSync(path.join(app, 'Contents', 'Info.plist'), infoPlist(macIcon(resources)));
   signApp(app);

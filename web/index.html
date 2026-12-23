@@ -14,6 +14,7 @@
   <link rel="icon" href="/icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="/icon.svg">
   <link rel="stylesheet" href="/app.css">
+  <script src="/legacy.js"></script>
   <script src="/vendor/nacl.js"></script>
   <script type="module" src="/app.js"></script>
 </head>
@@ -22,6 +23,7 @@
     <div class="brand"><div class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i></div><span>ControlDeck</span></div>
     <div id="dock" class="dock" aria-label="Computadoras" aria-live="polite"></div>
     <div class="tools">
+      <button id="listen-btn" class="tool listen" aria-label="Escuchar aquí el sonido de la Mac" aria-pressed="false" hidden></button>
       <button id="notif-btn" class="tool bell" aria-label="Notificaciones" hidden></button>
       <button id="voice-btn" class="tool" aria-label="Decir un comando" hidden></button>
       <button id="edit-toggle" class="tool" aria-pressed="false" aria-label="Editar botones"></button>
@@ -32,6 +34,7 @@
   <div class="edit-banner" role="status">
     <span><b>Modo edición.</b> Toca una tecla para cambiarla o arrástrala para moverla. Para pasarla a otra página, suéltala sobre el nombre de esa página abajo. Los nombres de abajo también se arrastran para ordenarlos.</span>
     <span class="spacer"></span>
+    <button id="edit-undo" class="undo" hidden>Deshacer</button>
     <button id="edit-done">Listo</button>
   </div>
   <div id="stage" class="stage">

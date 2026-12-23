@@ -28,15 +28,17 @@
     "test": "node --test \"test/*.test.js\"",
     "audit": "npm audit --omit=dev",
     "build": "node scripts/build.mjs",
+    "build:simple": "node scripts/build-simple.mjs",
     "build:mac": "node scripts/build.mjs mac",
     "build:win": "node scripts/build.mjs win",
     "release:mac": "node scripts/release-mac.mjs",
     "release:win": "node scripts/release-win.mjs"
   },
   "dependencies": {
+    "ical.js": "2.2.1",
     "qrcode": "1.5.4",
     "tweetnacl": "1.0.3",
-    "ws": "8.22.1"
+    "ws": "8.23.4"
   },
   "devDependencies": {
     "esbuild": "0.28.2"

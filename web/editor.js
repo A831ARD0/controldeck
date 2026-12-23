@@ -1,21 +1,24 @@
 // Editor de botones con vista previa en vivo, plantillas y editor de páginas.
 
 import { h, openSheet, field, segmented, toast } from './ui.js';
-import { icon, ACTION_ICONS } from './icons.js';
+import { icon, ACTION_ICONS, LINE_ICONS, lineIcon } from './icons.js';
 import { renderKey } from './keyview.js';
+import { HERE_HINT } from './place.js';
 import { PRESET_CATEGORIES, SWATCHES, EMOJIS } from './presets.js';
-import { validateButton, parseKeys, formatKeys, MEDIA_CMDS, POWER_CMDS, LIMITS, STAT_METRICS, CYCLE_MAX, WINDOW_OPS, WINDOW_OP_NAMES } from '/shared/actions.js';
+import { validateButton, parseKeys, formatKeys, MEDIA_CMDS, POWER_CMDS, LIMITS, STAT_METRICS, CYCLE_MAX, WINDOW_OPS, WINDOW_OP_NAMES, HTTP_METHODS, HA_OPS, OBS_OPS, OBS_NAMED, TWITCH_OPS, TWITCH_AD_SECONDS, DISCORD_OPS, CONDITIONS } from '/shared/actions.js';
 
 const TYPES = [
   ['hotkey', 'Atajo'], ['text', 'Escribir texto'], ['open', 'Abrir'], ['media', 'Multimedia'],
   ['power', 'Energía'], ['script', 'Script'], ['multi', 'Secuencia'],
   ['clipboard', 'Pasar lo copiado'], ['wake', 'Encender otra'],
   ['cycle', 'Varios estados'], ['stat', 'Dato en vivo'], ['volume', 'Deslizador de volumen'], ['touchpad', 'Touchpad'],
+  ['headphones', 'Audífonos a la Mac'], ['listen', 'Escuchar aquí'],
   ['window', 'Acomodar ventana'], ['windows', 'Lista de ventanas'],
+  ['http', 'HTTP y webhooks'], ['ha', 'Home Assistant'], ['obs', 'OBS'], ['twitch', 'Twitch'], ['discord', 'Discord'],
 ];
-const STAT_LABELS = { cpu: 'Procesador', ram: 'Memoria', battery: 'Batería', app: 'App al frente', clock: 'Hora', music: 'Música' };
-const MEDIA_LABELS = { playpause: 'Reproducir / pausa', next: 'Siguiente', prev: 'Anterior', volup: 'Subir volumen', voldown: 'Bajar volumen', mute: 'Silenciar' };
-const MEDIA_ICONS = { playpause: '⏯️', next: '⏭️', prev: '⏮️', volup: '🔊', voldown: '🔉', mute: '🔇' };
+const STAT_LABELS = { cpu: 'Procesador', ram: 'Memoria', battery: 'Batería', app: 'App al frente', clock: 'Hora', music: 'Música', weather: 'Clima', calendar: 'Calendario', ha: 'Home Assistant', twitch: 'Espectadores' };
+const MEDIA_LABELS = { playpause: 'Reproducir / pausa', next: 'Siguiente', prev: 'Anterior', volup: 'Subir volumen', voldown: 'Bajar volumen', mute: 'Silenciar', micmute: 'Micrófono' };
+const MEDIA_ICONS = { playpause: '⏯️', next: '⏭️', prev: '⏮️', volup: '🔊', voldown: '🔉', mute: '🔇', micmute: '🎙️' };
 const POWER_LABELS = { lock: 'Bloquear', sleep: 'Suspender', restart: 'Reiniciar', shutdown: 'Apagar' };
 const MODS = [['mod', '⌘ / Ctrl', 'Cmd en Mac, Ctrl en Windows'], ['shift', '⇧ Shift'], ['alt', '⌥ Alt'], ['ctrl', '⌃ Control'], ['win', 'Win']];
 const MOD_ALIAS = { cmd: 'win', meta: 'win', option: 'alt' };
@@ -34,7 +37,126 @@ function codeToKey(code) {
 
 const select = (options, value) => h('select', {}, options.map(([v, l]) => h('option', { value: v, selected: v === value }, l)));
 
-export function openButtonEditor({ button, isNew, agents, osFor, onSave, onDelete, onDuplicate, onMove }) {
+const OP_LABELS = {
+  ha: { toggle: 'Alternar', on: 'Encender', off: 'Apagar' },
+  obs: { scene: 'Cambiar de escena', stream: 'Transmitir', record: 'Grabar', pause: 'Pausar grabación', replay: 'Guardar repetición', vcam: 'Cámara virtual', mute: 'Silenciar fuente' },
+  twitch: { clip: 'Crear clip', marker: 'Marcar momento', chat: 'Escribir en el chat', title: 'Cambiar título', ad: 'Poner anuncio' },
+  discord: { mute: 'Micrófono', deafen: 'Ensordecer' },
+};
+const CONDITION_LABELS = { app: 'App al frente', mic: 'Micrófono silenciado', sound: 'Sonido silenciado', music: 'Música sonando', stream: 'OBS en vivo', record: 'OBS grabando', ha: 'Dispositivo encendido' };
+const pairs = (keys, labels) => keys.map((k) => [k, labels[k]]);
+
+// Campo de texto con sugerencias que se piden a la computadora la primera vez que se toca. Si no
+// se pueden obtener, se puede escribir a mano.
+let listSeq = 0;
+function suggestInput(value, placeholder, load, onAny) {
+  const id = `sug${++listSeq}`;
+  const list = h('datalist', { id });
+  const input = h('input', { type: 'text', value: value ?? '', placeholder, autocapitalize: 'off', autocorrect: 'off', spellcheck: 'false', list: id });
+  const note = h('span', { class: 'hint' });
+  let asked = false;
+  const fill = async () => {
+    if (asked || !load) return;
+    asked = true;
+    try { list.replaceChildren(...(await load()).map((o) => h('option', { value: o.id }, o.name === o.id ? '' : o.name))); note.textContent = ''; } catch (e) { asked = false; note.textContent = e.message; }
+  };
+  input.addEventListener('focus', fill);
+  input.addEventListener('input', onAny);
+  return { input, el: h('span', { class: 'sug' }, input, list, note), fill };
+}
+
+// Campos de una acción sencilla. Los usan la tecla, los pasos de una secuencia, los estados y las
+// automatizaciones. Devuelve { els, read }.
+function actionFields(type, a, { options, onAny }) {
+  const text = (value, placeholder, max = '2000') => { const i = h('input', { type: 'text', value: value ?? '', placeholder, maxlength: max, autocapitalize: 'off', spellcheck: 'false' }); i.addEventListener('input', onAny); return i; };
+  const pick = (opts, value, then = () => {}) => { const s = select(opts, value); s.addEventListener('change', () => { then(); onAny(); }); return s; };
+  switch (type) {
+    case 'hotkey': { const v = text(a.keys, 'mod+c', '64'); return { els: [v], read: () => ({ type, keys: v.value.trim(), ...(a.mac ? { mac: a.mac } : {}), ...(a.win ? { win: a.win } : {}) }) }; }
+    case 'text': { const v = text(a.text, 'Hola'); return { els: [v], read: () => ({ type, text: v.value }) }; }
+    case 'open': { const v = text(a.target, 'https://…'); return { els: [v], read: () => ({ type, target: v.value.trim(), ...(a.newTab ? { newTab: true } : {}) }) }; }
+    case 'media': { const s = pick(pairs(MEDIA_CMDS, MEDIA_LABELS), a.cmd ?? 'playpause'); return { els: [s], read: () => ({ type, cmd: s.value }) }; }
+    case 'window': { const s = pick(pairs(WINDOW_OPS, WINDOW_OP_NAMES), a.op ?? 'left'); return { els: [s], read: () => ({ type, op: s.value }) }; }
+    case 'delay': { const v = text(a.ms === undefined ? '300' : String(a.ms), '300', '5'); v.inputMode = 'numeric'; return { els: [v, h('span', { class: 'hint' }, 'ms')], read: () => ({ type, ms: Number(v.value) }) }; }
+    case 'http': {
+      const m = pick(HTTP_METHODS.map((x) => [x, x]), a.method ?? 'POST', () => sync());
+      const u = text(a.url, 'https://…', '2048');
+      const body = text(a.body, 'Contenido, por ejemplo {"texto":"hola"}');
+      const auth = suggestInput(a.auth, 'Credencial (opcional)', options && (() => options('http')), onAny);
+      const sync = () => { body.hidden = m.value === 'GET'; };
+      sync();
+      return { els: [m, u, body, auth.el], read: () => ({ type, method: m.value, url: u.value.trim(), ...(m.value !== 'GET' && body.value.trim() ? { body: body.value } : {}), ...(auth.input.value.trim() ? { auth: auth.input.value.trim() } : {}) }) };
+    }
+    case 'ha': {
+      const e = suggestInput(a.entity, 'light.sala', options && (() => options('ha')), onAny);
+      const op = pick(pairs(HA_OPS, OP_LABELS.ha), a.op ?? 'toggle');
+      return { els: [e.el, op], read: () => ({ type, entity: e.input.value.trim(), op: op.value }) };
+    }
+    case 'obs': {
+      const op = pick(pairs(OBS_OPS, OP_LABELS.obs), a.op ?? 'scene', () => sync());
+      const box = h('span', { class: 'sug' });
+      let name = null;
+      let shown = null;
+      const sync = () => {
+        box.hidden = !OBS_NAMED.includes(op.value);
+        if (box.hidden || shown === op.value) return;
+        const list = op.value;
+        name = suggestInput(shown === null ? a.name : '', list === 'scene' ? 'Nombre de la escena' : 'Nombre de la fuente de audio', options && (() => options(list)), onAny);
+        shown = list;
+        box.replaceChildren(name.el);
+      };
+      sync();
+      return { els: [op, box], read: () => (OBS_NAMED.includes(op.value) ? { type, op: op.value, name: name.input.value.trim() } : { type, op: op.value }) };
+    }
+    case 'twitch': {
+      const op = pick(pairs(TWITCH_OPS, OP_LABELS.twitch), a.op ?? 'clip', () => sync());
+      const v = text(a.text, 'Texto', '500');
+      const s = pick(TWITCH_AD_SECONDS.map((x) => [String(x), `${x} segundos`]), String(a.seconds ?? 30));
+      const sync = () => { v.hidden = !['chat', 'title', 'marker'].includes(op.value); s.hidden = op.value !== 'ad'; v.placeholder = { chat: 'Mensaje', title: 'Título nuevo', marker: 'Descripción (opcional)' }[op.value] ?? ''; };
+      sync();
+      return { els: [op, v, s], read: () => (op.value === 'ad' ? { type, op: 'ad', seconds: Number(s.value) } : op.value === 'clip' ? { type, op: 'clip' } : { type, op: op.value, text: v.value.trim() }) };
+    }
+    case 'discord': { const s = pick(pairs(DISCORD_OPS, OP_LABELS.discord), a.op ?? 'mute'); return { els: [s], read: () => ({ type, op: s.value }) }; }
+    case 'if': {
+      const not = pick([['', 'sí'], ['1', 'no']], a.not ? '1' : '');
+      const what = pick(pairs(CONDITIONS, CONDITION_LABELS), a.what ?? 'app', () => sync());
+      const app = text(a.what === 'ha' ? '' : a.value, 'Ej. Excel', '60');
+      const ha = suggestInput(a.what === 'ha' ? a.value : '', 'light.sala', options && (() => options('ha')), onAny);
+      const sync = () => { app.hidden = what.value !== 'app'; ha.el.hidden = what.value !== 'ha'; };
+      sync();
+      return { els: [what, app, ha.el, not], read: () => ({ type, what: what.value, ...(what.value === 'app' ? { value: app.value.trim() } : what.value === 'ha' ? { value: ha.input.value.trim() } : {}), ...(not.value ? { not: true } : {}) }) };
+    }
+    case 'ask': {
+      const kind = pick([['confirm', 'Sí o no'], ['text', 'Escribir']], a.kind ?? 'confirm');
+      const v = text(a.text, '¿Seguro que quieres empezar?', '200');
+      return { els: [kind, v], read: () => ({ type, kind: kind.value, text: v.value.trim() }) };
+    }
+    default: return { els: [], read: () => ({ type }) };
+  }
+}
+
+const SIMPLE_KINDS = [['hotkey', 'Atajo'], ['text', 'Texto'], ['open', 'Abrir'], ['media', 'Multimedia'], ['window', 'Ventana'], ['http', 'HTTP'], ['ha', 'Home Assistant'], ['obs', 'OBS'], ['twitch', 'Twitch'], ['discord', 'Discord']];
+// Tipos de paso para una lista: los sencillos y, si el botón ya trae otro (un script, por ejemplo),
+// también ese, para no perderlo al editar.
+const kindsFor = (kinds, a) => (a?.type && !kinds.some(([k]) => k === a.type) ? [...kinds, [a.type, TYPES.find(([k]) => k === a.type)?.[1] ?? a.type]] : kinds);
+
+// Selector de tipo + sus campos. kinds: [[tipo, nombre]].
+function actionPicker(kinds, a, ctx) {
+  const original = a ?? {};
+  const all = kindsFor(kinds, original);
+  const kind = select(all, original.type ?? all[0][0]);
+  const box = h('span', { class: 'step-fields' });
+  let fields;
+  const render = () => {
+    const known = kinds.some(([k]) => k === kind.value);
+    fields = known ? actionFields(kind.value, kind.value === original.type ? original : {}, ctx) : { els: [h('span', { class: 'hint' }, 'Se conserva como está')], read: () => original };
+    box.replaceChildren(...fields.els);
+  };
+  kind.addEventListener('change', () => { render(); ctx.onAny(); });
+  render();
+  return { kind, box, read: () => fields.read() };
+}
+
+export function openButtonEditor({ button, isNew, agents, osFor, findPlace, myPlace, options, onSave, onDelete, onDuplicate, onMove }) {
   const draft = structuredClone(button);
   draft.action ??= { type: 'hotkey', keys: '' };
   const err = h('div', { class: 'form-error', role: 'alert' });
@@ -55,14 +177,18 @@ export function openButtonEditor({ button, isNew, agents, osFor, onSave, onDelet
   const targetOptions = [['focus', 'Donde trabajo', 'focus'], ['all', 'Todas', 'all'], ...agents.filter((a) => a.id).map((a) => [a.id, a.name, 'pin'])];
   const target = segmented(targetOptions, draft.target ?? 'focus', (v) => { draft.target = v; refreshPreview(); });
   const targetField = field('Dónde se ejecuta', target.element);
+  const loadOptions = options ? (list) => options(list, draft.target) : null;
   // Pasar lo copiado y Encender eligen sus computadoras dentro de la acción.
   const syncTarget = () => { targetField.hidden = ['clipboard', 'wake'].includes(draft.action.type); };
 
   // --- Apariencia
   const emojiGrid = h('div', { class: 'emojis', role: 'group', 'aria-label': 'Emojis' });
-  const renderEmojis = () => emojiGrid.replaceChildren(...EMOJIS.map((e) => h('button', { type: 'button', 'aria-pressed': String(draft.icon === e && !draft.image), onclick: () => { draft.icon = e; draft.image = ''; renderEmojis(); refreshPreview(); } }, e)));
+  const renderEmojis = () => { renderLines(); emojiGrid.replaceChildren(...EMOJIS.map((e) => h('button', { type: 'button', 'aria-pressed': String(draft.icon === e && !draft.image), onclick: () => { draft.icon = e; draft.image = ''; renderEmojis(); refreshPreview(); } }, e))); };
+  // Íconos de trazo: toman el color de la tecla y se ven bien en color sólido.
+  const lineGrid = h('div', { class: 'emojis lines', role: 'group', 'aria-label': 'Íconos de trazo' });
+  const renderLines = () => lineGrid.replaceChildren(...LINE_ICONS.map((n) => h('button', { type: 'button', 'aria-label': n, 'aria-pressed': String(draft.icon === `i:${n}` && !draft.image), onclick: () => { draft.icon = `i:${n}`; draft.image = ''; renderEmojis(); refreshPreview(); } }, icon(n, { size: 24 }))));
   renderEmojis();
-  const customEmoji = h('input', { type: 'text', maxlength: '8', placeholder: 'Otro', value: EMOJIS.includes(draft.icon) ? '' : (draft.icon ?? ''), oninput: () => { draft.icon = customEmoji.value.trim(); draft.image = ''; renderEmojis(); refreshPreview(); } });
+  const customEmoji = h('input', { type: 'text', maxlength: '8', placeholder: 'Otro', value: EMOJIS.includes(draft.icon) || lineIcon(draft.icon) ? '' : (draft.icon ?? ''), oninput: () => { draft.icon = customEmoji.value.trim(); draft.image = ''; renderEmojis(); refreshPreview(); } });
 
   const swatchRow = h('div', { class: 'swatches', role: 'group', 'aria-label': 'Color' });
   const colorInput = h('input', { type: 'color', value: draft.color ?? '#3e63dd', 'aria-label': 'Color personalizado', oninput: () => { draft.color = colorInput.value; renderSwatches(); refreshPreview(); } });
@@ -87,6 +213,9 @@ export function openButtonEditor({ button, isNew, agents, osFor, onSave, onDelet
     reader.readAsDataURL(f);
   });
   renderImageBtns();
+
+  const size = segmented([['', 'Normal'], ['wide', 'Ancha'], ['tall', 'Alta'], ['large', 'Grande']], draft.size ?? '', (v) => { draft.size = v || undefined; refreshPreview(); });
+  const style = segmented([['', 'Relieve'], ['solid', 'Color sólido']], draft.style ?? '', (v) => { draft.style = v || undefined; refreshPreview(); });
 
   // --- Acción
   const actionBox = h('div');
@@ -184,7 +313,7 @@ export function openButtonEditor({ button, isNew, agents, osFor, onSave, onDelet
         const render = () => tiles.replaceChildren(...MEDIA_CMDS.map((m) => h('button', { type: 'button', class: 'tile', 'aria-pressed': String(cmd === m), onclick: () => { cmd = m; render(); onAny(); } }, h('span', { style: { fontSize: '22px' } }, MEDIA_ICONS[m]), MEDIA_LABELS[m])));
         readAction = () => ({ type: 'media', cmd });
         render();
-        actionBox.replaceChildren(tiles);
+        actionBox.replaceChildren(tiles, h('p', { class: 'hint' }, 'Silenciar y Micrófono muestran en la tecla el estado real de la computadora. Micrófono apaga el de todo el sistema, no el botón de Zoom o Teams.'));
         break;
       }
       case 'power': {
@@ -225,24 +354,15 @@ export function openButtonEditor({ button, isNew, agents, osFor, onSave, onDelet
       }
       case 'cycle': {
         const list = h('div', { class: 'steps' });
-        const KINDS = [['hotkey', 'Atajo'], ['text', 'Texto'], ['open', 'Abrir'], ['media', 'Multimedia']];
-        const placeholders = { hotkey: 'mod+shift+m', text: 'Hola', open: 'https://…', media: 'mute' };
-        const valueOf = (act) => act?.keys ?? act?.text ?? act?.target ?? act?.cmd ?? '';
         const renumber = () => [...list.children].forEach((r, i) => { r.querySelector('.num').textContent = String(i + 1); });
         const addStep = (s = { action: { type: 'hotkey' } }) => {
           if (list.children.length >= CYCLE_MAX) return;
           const name = h('input', { type: 'text', value: s.label ?? '', placeholder: 'Nombre del estado', maxlength: '40' });
-          const kind = select(KINDS, s.action?.type ?? 'hotkey');
-          const val = h('input', { type: 'text', value: valueOf(s.action), placeholder: placeholders[kind.value] });
-          kind.addEventListener('change', () => { val.placeholder = placeholders[kind.value]; onAny(); });
-          for (const el of [name, val]) el.addEventListener('input', onAny);
-          const row = h('div', { class: 'step' }, h('span', { class: 'num' }), name, kind, val,
+          const step = actionPicker(SIMPLE_KINDS, s.action, { options: loadOptions, onAny });
+          name.addEventListener('input', onAny);
+          const row = h('div', { class: 'step' }, h('span', { class: 'num' }), name, step.kind, step.box,
             h('button', { class: 'icon-close', type: 'button', 'aria-label': 'Quitar estado', onclick: () => { row.remove(); renumber(); onAny(); } }, icon('close', { size: 16 })));
-          row.read = () => {
-            const v = val.value.trim();
-            const action = kind.value === 'hotkey' ? { type: 'hotkey', keys: v } : kind.value === 'text' ? { type: 'text', text: val.value } : kind.value === 'open' ? { type: 'open', target: v } : { type: 'media', cmd: v };
-            return name.value.trim() ? { label: name.value.trim(), action } : { action };
-          };
+          row.read = () => (name.value.trim() ? { label: name.value.trim(), action: step.read() } : { action: step.read() });
           list.append(row);
           renumber();
         };
@@ -255,9 +375,56 @@ export function openButtonEditor({ button, isNew, agents, osFor, onSave, onDelet
         break;
       }
       case 'stat': {
-        const seg = segmented(STAT_METRICS.map((m) => [m, STAT_LABELS[m]]), STAT_METRICS.includes(a.metric) ? a.metric : 'cpu', onAny);
-        readAction = () => ({ type: 'stat', metric: seg.value });
-        actionBox.replaceChildren(field('Qué mostrar', seg.element, 'Se actualiza solo cada pocos segundos. La hora es la de esta tablet.'));
+        let place = a.place ?? null;
+        const chosen = h('p', { class: 'hint' });
+        const results = h('div', { class: 'combo' });
+        const city = h('input', { type: 'text', maxlength: '60', placeholder: 'Ej. Guadalajara', enterkeyhint: 'search' });
+        const showPlace = () => { chosen.textContent = place?.here ? 'Usa tu ubicación. En los dispositivos que no la compartan se ve la de este.' : place ? `Ciudad: ${place.name}` : 'Todavía no eliges ciudad.'; };
+        const search = async () => {
+          results.replaceChildren(h('span', { class: 'hint' }, 'Buscando…'));
+          try {
+            const places = await findPlace(city.value);
+            results.replaceChildren(...(places.length ? places.map((p) => h('button', { type: 'button', class: 'mod', onclick: () => {
+              place = { name: p.name, lat: p.lat, lon: p.lon };
+              results.replaceChildren(); showPlace(); onAny();
+            } }, [p.name, p.region].filter(Boolean).join(', '))) : [h('span', { class: 'hint' }, 'No encontré esa ciudad.')]));
+          } catch (e) { results.replaceChildren(h('span', { class: 'form-error' }, e.message)); }
+        };
+        const useMine = async () => {
+          results.replaceChildren(h('span', { class: 'hint' }, 'Buscando tu ubicación…'));
+          try { place = await myPlace(); results.replaceChildren(); showPlace(); onAny(); } catch (e) { results.replaceChildren(h('span', { class: 'form-error' }, e.message)); }
+        };
+        city.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); search(); } });
+        const cityBox = h('div', {}, chosen,
+          h('div', { class: 'row' }, field('Buscar ciudad', city),
+            h('div', { class: 'field', style: { flex: '0 0 auto', minWidth: '0', alignSelf: 'flex-end' } }, h('button', { type: 'button', class: 'btn', onclick: search }, icon('search', { size: 16 }), 'Buscar'))),
+          h('button', { type: 'button', class: 'btn', onclick: useMine }, icon('pin', { size: 16 }), 'Usar mi ubicación'),
+          results, h('p', { class: 'hint' }, HERE_HINT));
+        const entity = suggestInput(a.entity, 'sensor.temperatura', loadOptions && (() => loadOptions('sensor')), onAny);
+        const entityBox = h('div', {}, field('Dispositivo o sensor', entity.el));
+        const statNote = h('p', { class: 'hint' });
+        const sync = () => {
+          cityBox.hidden = seg.value !== 'weather';
+          entityBox.hidden = seg.value !== 'ha';
+          statNote.textContent = { calendar: 'Los calendarios se agregan en el panel de tu computadora, en Integraciones. Al tocar la tecla se abre la lista y puedes entrar a tus reuniones.', ha: 'Home Assistant se conecta en el panel de tu computadora, en Integraciones.', twitch: 'Twitch se conecta en el panel de tu computadora, en Integraciones.' }[seg.value] ?? '';
+        };
+        const seg = segmented(STAT_METRICS.map((m) => [m, STAT_LABELS[m]]), STAT_METRICS.includes(a.metric) ? a.metric : 'cpu', () => { sync(); onAny(); });
+        readAction = () => (seg.value === 'ha' ? { type: 'stat', metric: 'ha', entity: entity.input.value.trim() } : seg.value === 'weather' ? { type: 'stat', metric: 'weather', place } : { type: 'stat', metric: seg.value });
+        showPlace(); sync();
+        actionBox.replaceChildren(field('Qué mostrar', seg.element, 'Se actualiza solo. Con tamaño Ancha, Alta o Grande, el procesador, la memoria, la hora, la música, el clima y el calendario se ven como tarjeta.'), cityBox, entityBox, statNote);
+        break;
+      }
+      case 'http': case 'ha': case 'obs': case 'twitch': case 'discord': {
+        const f = actionFields(a.type, a, { options: loadOptions, onAny });
+        readAction = f.read;
+        const NOTES = {
+          http: 'La computadora manda la petición y la tecla te dice si salió bien. Las claves guárdalas como credencial en el panel: lo que escribas aquí se ve en el respaldo de botones.',
+          ha: 'La tecla muestra si está encendido. Las cerraduras y alarmas no se pueden controlar desde aquí.',
+          obs: 'La tecla muestra el estado real: escena al aire, en vivo, grabando o en silencio. Terminar una transmisión pide confirmación.',
+          twitch: 'Clips, marcas y anuncios solo funcionan mientras estás en vivo.',
+          discord: 'La tecla muestra si tu micrófono está silenciado en Discord. Al cerrar ControlDeck, Discord lo regresa a como estaba.',
+        };
+        actionBox.replaceChildren(h('div', { class: 'stack' }, ...f.els), h('p', { class: 'hint' }, NOTES[a.type], a.type === 'http' ? '' : ' Se conecta en el panel de tu computadora, en Integraciones.'));
         break;
       }
       case 'volume':
@@ -268,6 +435,36 @@ export function openButtonEditor({ button, isNew, agents, osFor, onSave, onDelet
         const seg = segmented(WINDOW_OPS.map((o) => [o, WINDOW_OP_NAMES[o]]), WINDOW_OPS.includes(a.op) ? a.op : 'left', onAny);
         readAction = () => ({ type: 'window', op: seg.value });
         actionBox.replaceChildren(field('Qué hacer con la ventana activa', seg.element, 'Se aplica a la ventana que esté al frente en la computadora.'));
+        break;
+      }
+      case 'headphones': {
+        let picked = a.device ? { id: a.device, name: a.name } : null;
+        const box = h('div');
+        const note = h('p', { class: 'hint' });
+        const show = (list) => {
+          const all = picked && !list.some((p) => p.id === picked.id) ? [picked, ...list] : list;
+          note.textContent = all.length ? 'Tócala para conectarlos a la Mac, con su sonido y su micrófono; tócala otra vez para soltarlos y usarlos en tu iPhone o iPad.' : 'No hay audífonos emparejados con esa Mac. Emparéjalos una vez en Configuración del Sistema → Bluetooth y revisa que ControlDeck tenga permiso de Bluetooth.';
+          box.replaceChildren(segmented(all.map((p) => [p.id, p.name]), picked?.id, (id) => { picked = all.find((p) => p.id === id); onAny(); }).element);
+        };
+        const load = async () => {
+          note.textContent = 'Buscando los audífonos de la Mac…';
+          try { show(await loadOptions('phones')); } catch (e) { show([]); note.textContent = e.message; }
+        };
+        readAction = () => ({ type: 'headphones', device: picked?.id, name: picked?.name });
+        actionBox.replaceChildren(field('Audífonos', box), note, h('button', { type: 'button', class: 'btn small', onclick: load }, icon('repeat', { size: 16 }), 'Buscar otra vez'));
+        load();
+        break;
+      }
+      case 'listen': {
+        const background = h('input', { type: 'checkbox', class: 'switch', checked: a.background === true });
+        const low = h('input', { type: 'checkbox', class: 'switch', checked: a.low === true });
+        for (const x of [background, low]) x.addEventListener('change', onAny);
+        readAction = () => ({ type: 'listen', ...(background.checked ? { background: true } : {}), ...(low.checked ? { low: true } : {}) });
+        actionBox.replaceChildren(
+          h('p', { class: 'hint' }, 'Al tocarla, el sonido de la Mac sale por esta tablet o teléfono, o por los audífonos que tenga conectados, y la Mac se queda en silencio. Va bien para música; en videos y llamadas se nota el retraso.'),
+          h('label', { class: 'check-row' }, background, 'Intentar seguir con la pantalla bloqueada'),
+          h('label', { class: 'check-row' }, low, 'Menos retraso (puede cortarse más)'),
+          h('p', { class: 'hint' }, 'Con "Menos retraso", en iPhone y iPad no suena si el modo silencio está activado. Si cambias estas opciones mientras escuchas, apaga la tecla y vuelve a tocarla.'));
         break;
       }
       case 'windows':
@@ -285,33 +482,24 @@ export function openButtonEditor({ button, isNew, agents, osFor, onSave, onDelet
       }
       case 'multi': {
         const list = h('div', { class: 'steps' });
-        const STEP_TYPES = [['hotkey', 'Atajo'], ['text', 'Texto'], ['open', 'Abrir'], ['media', 'Multimedia'], ['delay', 'Pausa (ms)']];
-        const renumber = () => [...list.children].forEach((r, i) => { r.querySelector('.num').textContent = String(i + 1); });
+        const STEP_TYPES = [...SIMPLE_KINDS, ['delay', 'Pausa'], ['if', 'Si…'], ['else', 'Si no'], ['end', 'Fin de la condición'], ['ask', 'Preguntar']];
+        // Los pasos dentro de una condición se ven recorridos a la derecha.
+        const indent = () => { let inside = false; for (const r of list.children) { const k = r.kind(); if (k === 'end') inside = false; r.classList.toggle('inside', inside && k !== 'else'); if (k === 'if') inside = true; } };
+        const renumber = () => { [...list.children].forEach((r, i) => { r.querySelector('.num').textContent = String(i + 1); }); indent(); };
         const addStep = (s = { type: 'hotkey' }) => {
-          const st = select(STEP_TYPES, s.type);
-          const val = h('input', { type: 'text', value: s.keys ?? s.text ?? s.target ?? s.cmd ?? (s.ms !== undefined ? String(s.ms) : ''), placeholder: 'mod+c' });
-          const placeholders = { hotkey: 'mod+c', text: 'Hola', open: 'https://…', media: 'playpause', delay: '300' };
-          st.addEventListener('change', () => { val.placeholder = placeholders[st.value]; onAny(); });
-          val.addEventListener('input', onAny);
-          const row = h('div', { class: 'step' }, h('span', { class: 'num' }), st, val,
+          const step = actionPicker(STEP_TYPES, s, { options: loadOptions, onAny: () => { indent(); onAny(); } });
+          const row = h('div', { class: 'step' }, h('span', { class: 'num' }), step.kind, step.box,
+            h('button', { class: 'icon-close', type: 'button', 'aria-label': 'Subir paso', onclick: () => { row.previousElementSibling?.before(row); renumber(); onAny(); } }, icon('up', { size: 16 })),
             h('button', { class: 'icon-close', type: 'button', 'aria-label': 'Quitar paso', onclick: () => { row.remove(); renumber(); onAny(); } }, icon('close', { size: 16 })));
-          row.read = () => {
-            const v = val.value.trim();
-            switch (st.value) {
-              case 'hotkey': return { type: 'hotkey', keys: v };
-              case 'text': return { type: 'text', text: val.value };
-              case 'open': return { type: 'open', target: v };
-              case 'media': return { type: 'media', cmd: v };
-              default: return { type: 'delay', ms: Number(v) };
-            }
-          };
+          row.kind = () => step.kind.value;
+          row.read = () => step.read();
           list.append(row);
           renumber();
         };
         for (const s of a.steps ?? [{ type: 'hotkey' }, { type: 'delay', ms: 300 }, { type: 'hotkey' }]) addStep(s);
         readAction = () => ({ type: 'multi', steps: [...list.children].map((r) => r.read()) });
         actionBox.replaceChildren(
-          h('p', { class: 'hint' }, `Se ejecutan en orden. En Multimedia escribe: ${MEDIA_CMDS.join(', ')}.`),
+          h('p', { class: 'hint' }, 'Se ejecutan en orden. “Si…” ejecuta los pasos siguientes solo cuando se cumple; “Si no” y “Fin de la condición” son opcionales. Las preguntas se hacen antes de empezar y lo que escribas se usa con {respuesta}.'),
           list,
           h('button', { class: 'btn small', type: 'button', onclick: () => { addStep(); onAny(); } }, icon('plus', { size: 16 }), 'Agregar paso'));
         break;
@@ -330,8 +518,9 @@ export function openButtonEditor({ button, isNew, agents, osFor, onSave, onDelet
     typeTiles,
     h('div', { style: { marginTop: '14px' } }, actionBox),
     h('div', { class: 'section-title' }, 'Apariencia'),
+    h('div', { class: 'row' }, field('Tamaño', size.element), field('Estilo', style.element)),
     h('div', { class: 'row', style: { alignItems: 'flex-start' } },
-      h('div', { class: 'field', style: { flex: '2', minWidth: '240px' } }, h('span', { class: 'label' }, 'Ícono'), emojiGrid),
+      h('div', { class: 'field', style: { flex: '2', minWidth: '240px' } }, h('span', { class: 'label' }, 'Ícono'), lineGrid, emojiGrid),
       h('div', { class: 'field', style: { flex: '1', minWidth: '120px' } }, h('span', { class: 'label' }, 'Otro emoji'), customEmoji, imageBtns)),
     h('div', { class: 'field' }, h('span', { class: 'label' }, 'Color'), swatchRow),
     err,
@@ -346,7 +535,7 @@ export function openButtonEditor({ button, isNew, agents, osFor, onSave, onDelet
 
   async function save() {
     const b = currentButton();
-    const candidate = { id: b.id, label: (b.label ?? '').trim(), icon: b.icon || undefined, color: b.color, image: b.image || undefined, target: b.target ?? 'focus', action: b.action };
+    const candidate = { id: b.id, label: (b.label ?? '').trim(), icon: b.icon || undefined, color: b.color, image: b.image || undefined, size: b.size, style: b.style, target: b.target ?? 'focus', action: b.action };
     try {
       if (!candidate.label) throw new Error('Ponle un nombre al botón');
       const valid = validateButton(candidate);
@@ -365,9 +554,10 @@ export function openAddSheet({ osFor, onPick, onCustom, onEditDraft, suggest }) 
   const renderGrid = () => {
     const c = PRESET_CATEGORIES.find((x) => x.id === cat);
     grid.replaceChildren(...c.items.map((item) => {
-      const b = { label: item.label, icon: item.icon, color: c.color, target: item.target ?? 'focus', action: item.action };
+      const b = { label: item.label, icon: item.icon, color: c.color, size: item.size, target: item.target ?? 'focus', action: item.action };
       const el = renderKey(b, { os: osFor(b.target) });
       el.addEventListener('click', async () => {
+        if (item.setup) { m.close(); return onEditDraft(b); }
         el.classList.add('pressing');
         try { await onPick(b); } catch (e) { toast(e.message, true); }
         setTimeout(() => el.classList.remove('pressing'), 120);
@@ -470,7 +660,6 @@ export function openPageEditor({ page, isNew, canDelete, currentApp, onSave, onD
 // --- Automatizaciones ------------------------------------------------------------------------
 
 const DAYS = [[1, 'L'], [2, 'M'], [3, 'M'], [4, 'J'], [5, 'V'], [6, 'S'], [7, 'D']];
-const AUTO_KINDS = [['hotkey', 'Atajo'], ['text', 'Texto'], ['open', 'Abrir'], ['media', 'Multimedia']];
 
 export function describeAutomation(a) {
   if (a.when.type === 'app') return `Cuando ${a.when.app} pase al frente`;
@@ -478,7 +667,7 @@ export function describeAutomation(a) {
   return `A las ${a.when.at}, ${days}`;
 }
 
-export function openAutomationEditor({ automation, isNew, currentApp, onSave, onDelete }) {
+export function openAutomationEditor({ automation, isNew, currentApp, options, onSave, onDelete }) {
   const a = structuredClone(automation);
   const err = h('div', { class: 'form-error', role: 'alert' });
   const name = h('input', { type: 'text', value: a.name ?? '', maxlength: '40', placeholder: 'Ej. Abrir correo al empezar el día' });
@@ -499,19 +688,13 @@ export function openAutomationEditor({ automation, isNew, currentApp, onSave, on
   }
   renderWhen();
 
-  const act = a.action ?? { type: 'hotkey' };
-  const kind = select(AUTO_KINDS, AUTO_KINDS.some(([k]) => k === act.type) ? act.type : 'hotkey');
-  const val = h('input', { type: 'text', value: act.keys ?? act.text ?? act.target ?? act.cmd ?? '', autocapitalize: 'off', spellcheck: 'false' });
-  const placeholders = { hotkey: 'mod+shift+m', text: 'Buenos días', open: 'https://mail.google.com', media: 'mute' };
-  const syncPh = () => { val.placeholder = placeholders[kind.value]; };
-  kind.addEventListener('change', syncPh);
-  syncPh();
+  const step = actionPicker(SIMPLE_KINDS, a.action ?? { type: 'hotkey' }, { options, onAny: () => {} });
 
   const m = openSheet([
     field('Nombre', name),
     field('Cuándo', whenSeg.element),
     whenBox,
-    h('div', { class: 'field' }, h('span', { class: 'label' }, 'Qué hace'), h('div', { class: 'step' }, kind, val)),
+    h('div', { class: 'field' }, h('span', { class: 'label' }, 'Qué hace'), h('div', { class: 'steps' }, h('div', { class: 'step' }, step.kind, step.box))),
     h('p', { class: 'hint' }, 'Por seguridad, una automatización no puede apagar, suspender ni ejecutar scripts.'),
     err,
     h('div', { class: 'actions' },
@@ -519,8 +702,7 @@ export function openAutomationEditor({ automation, isNew, currentApp, onSave, on
       h('span', { class: 'grow' }),
       h('button', { class: 'btn ghost', onclick: () => m.close() }, 'Cancelar'),
       h('button', { class: 'btn primary', onclick: async () => {
-        const v = val.value.trim();
-        const action = kind.value === 'hotkey' ? { type: 'hotkey', keys: v } : kind.value === 'text' ? { type: 'text', text: val.value } : kind.value === 'open' ? { type: 'open', target: v } : { type: 'media', cmd: v };
+        const action = step.read();
         const when = whenSeg.value === 'app' ? { type: 'app', app: appInput.value.trim() } : { type: 'time', at: timeInput.value, days: [...days] };
         try { await onSave({ id: a.id, name: name.value.trim(), enabled: a.enabled !== false, when, action }); m.close(); } catch (e) { err.textContent = e.message; }
       } }, 'Guardar')),

@@ -1,20 +1,25 @@
 // App de tablet: teclas, computadoras conectadas, páginas, gestos, edición y ajustes.
 
-import { h, openSheet, confirmModal, toast, randomId, field, segmented, haptic } from './ui.js';
+import { h, openSheet, confirmModal, toast, randomId, field, segmented, haptic, askText } from './ui.js';
 import { icon } from './icons.js';
 import { createConnections } from './connections.js';
-import { renderKey, flash } from './keyview.js';
+import { hasState, integrationOf, keyState, statValue, upcoming, eventTime, dayName } from './integrations.js';
+import { renderKey, flash, applyMuted, applyState } from './keyview.js';
 import { openButtonEditor, openPageEditor, openAddSheet, openAutomationEditor, describeAutomation } from './editor.js';
 import { openTouchpad } from './touchpad.js';
 import { createWindowsPanel } from './windows.js';
+import { createMonitorPanel } from './monitor.js';
+import { createListener } from './listen.js';
+import { weatherLook } from './widgets.js';
+import { locate, createHere } from './place.js';
 import { matchVoice } from './voice.js';
 import { createKeepAwake } from './awake.js';
 import { createNotifCenter } from './notifs.js';
-import { validateDeck, pageForApp } from '/shared/actions.js';
+import { validateDeck, pageForApp, MUTE_STATE } from '/shared/actions.js';
 import { supportLinks, SUPPORT_TIERS } from '/shared/project.js';
 
 const $ = (id) => document.getElementById(id);
-const els = { voice: $('voice-btn'), dock: $('dock'), grid: $('grid'), stage: $('stage'), pagebar: $('pagebar'), edit: $('edit-toggle'), settings: $('settings-btn'), done: $('edit-done'), offline: $('offline') };
+const els = { listen: $('listen-btn'), voice: $('voice-btn'), dock: $('dock'), grid: $('grid'), stage: $('stage'), pagebar: $('pagebar'), edit: $('edit-toggle'), settings: $('settings-btn'), done: $('edit-done'), offline: $('offline') };
 els.edit.append(icon('edit'));
 els.settings.append(icon('sliders'));
 els.voice.append(icon('mic'));
@@ -22,12 +27,13 @@ els.voice.append(icon('mic'));
 // --- Preferencias de esta tablet ----------------------------------------------
 
 const PREFS_KEY = 'cd.prefs';
-const prefs = { theme: 'auto', density: 'm', hints: true, autoPages: true, keepAwake: true, notifs: 'banner' };
+const prefs = { theme: 'auto', density: 'm', hints: true, autoPages: true, keepAwake: true, notifs: 'banner', look: 'relief', bg: 'warm' };
 try { Object.assign(prefs, JSON.parse(localStorage.getItem(PREFS_KEY) ?? '{}')); } catch {}
 function applyPrefs() {
   const root = document.documentElement;
   if (prefs.theme === 'auto') delete root.dataset.theme; else root.dataset.theme = prefs.theme;
   root.dataset.density = prefs.density;
+  root.dataset.bg = prefs.bg;
   try { localStorage.setItem(PREFS_KEY, JSON.stringify(prefs)); } catch {}
 }
 applyPrefs();
@@ -36,10 +42,11 @@ applyPrefs();
 
 let deck = null;
 let pageId = localStorage.getItem('cd.page');
-// Pestaña fija "Ventanas" al final de la barra de páginas; no es una página de botones.
-let onWindows = localStorage.getItem('cd.view') === 'windows';
-let winPanel = null;
-let winShown = false;
+// Pestañas fijas al final de la barra de páginas ("Ventanas" y "Monitoreo"); no son páginas de botones.
+let PANELS = [];
+let view = ['windows', 'monitor'].find((v) => v === localStorage.getItem('cd.view')) ?? null;
+let shown = null;
+const panelOf = (id) => PANELS.find((p) => p.id === id)?.panel ?? null;
 let editing = false;
 let suppressClickUntil = 0;
 let pairSheets = new Map();
@@ -47,39 +54,104 @@ let settingsAgents = null;
 const startedAt = Date.now();
 
 const conns = createConnections({
-  onChange: () => { winPanel?.sync(); renderDock(); syncPairing(); renderSettingsAgents(); renderOffline(); refreshHints(); followApp(); updateLive(); },
-  onDeck: (d) => { const first = !deck; deck = d; render(); if (first) followApp(); conns.setWants({ music: d.pages.some((p) => p.buttons.some((b) => b.action?.type === 'stat' && b.action.metric === 'music')) }); },
+  onChange: () => { listener?.sync(); for (const p of PANELS) p.panel.sync(); renderDock(); syncPairing(); renderSettingsAgents(); renderOffline(); renderListenBtn(); refreshHints(); followApp(); updateLive(); },
+  onDeck: (d) => { const first = !deck; remember(deck, d); deck = d; render(); if (first) followApp(); syncWants(); },
   onToast: toast,
   onNotifs: (key, items, badges, initial) => notifCenter?.receive(key, items, badges, initial),
-  onWindows: (key, p) => winPanel?.receive(key, p),
+  onWindows: (key, p) => panelOf('windows')?.receive(key, p),
+  onMonitor: (key, p) => panelOf('monitor')?.receive(key, p),
+  onAudio: (key, p) => listener?.receive(key, p),
 });
 let notifCenter = null;
 
+// Sonido de una computadora en esta tablet. El botón de arriba lo prende y lo apaga desde cualquier página.
+const listener = createListener({ conns, onError: (m) => toast(m, true), onChange: () => {
+  renderListenBtn();
+  syncWakeLock();
+  updateLive();
+} });
+const listenDelay = h('span');
+els.listen.append(icon('phones'), listenDelay);
+els.listen.addEventListener('click', () => { haptic(10); toggleListen({ target: 'focus', action: listenOptions() }); });
+
+// Opciones del botón de arriba: las de Ajustes y, si no se han tocado, las de la primera tecla "Escuchar aquí".
+function listenOptions() {
+  const a = prefs.listen ?? deck?.pages.flatMap((p) => p.buttons).find((b) => b.action?.type === 'listen')?.action;
+  return { background: a?.background === true, low: a?.low === true };
+}
+// Al cambiarlas mientras suena, se vuelve a empezar con las nuevas.
+function setListenOptions(change) {
+  prefs.listen = { ...listenOptions(), ...change };
+  applyPrefs();
+  const key = listener.key;
+  if (key) { listener.stop(); listener.start(key, prefs.listen); }
+}
+function renderListenBtn() {
+  if (!listener) return;
+  const on = listener.active;
+  els.listen.hidden = !on && !conns.listenAgent('focus');
+  els.listen.setAttribute('aria-pressed', String(on));
+  els.listen.setAttribute('aria-label', on ? 'Dejar de escuchar la Mac' : 'Escuchar aquí el sonido de la Mac');
+  listenDelay.textContent = on && listener.delay ? `${listener.delay} ms` : '';
+}
+
 const currentPage = () => deck ? (deck.pages.find((p) => p.id === pageId) ?? deck.pages[0]) : null;
 
-winPanel = createWindowsPanel({ conns });
+PANELS = [
+  { id: 'windows', name: 'Ventanas', icon: 'windows', panel: createWindowsPanel({ conns }) },
+  { id: 'monitor', name: 'Monitoreo', icon: 'gauge', panel: createMonitorPanel({ conns, hooks: {
+    data: (b) => widgetData(b),
+    media: (b, cmd) => mediaFromCard(b, cmd),
+    // Sin ciudad elegida aquí se usa la de la primera tecla de clima.
+    city: () => prefs.city ?? deck?.pages.flatMap((p) => p.buttons).find((b) => b.action?.metric === 'weather')?.action.place ?? null,
+    setCity: (city) => { prefs.city = city; applyPrefs(); },
+    findPlace: async (query) => (await conns.askHome({ k: 'weather.find', query })).places,
+    myPlace,
+  } }) },
+];
 notifCenter = createNotifCenter({ conns, button: $('notif-btn'), mode: () => prefs.notifs });
-els.stage.append(winPanel.element);
+els.stage.append(...PANELS.map((p) => p.panel.element));
 
-function showView(windows, direction) {
-  if (windows && editing) return;
-  const changed = windows !== onWindows;
-  onWindows = windows;
-  try { localStorage.setItem('cd.view', windows ? 'windows' : 'keys'); } catch {}
-  els.grid.hidden = windows;
-  winPanel.element.hidden = !windows;
-  if (windows && !winShown) winPanel.show(); else if (!windows && winShown) winPanel.hide();
-  winShown = windows;
+// next: null para las páginas de botones, o el id de una pestaña fija.
+function showView(next, direction) {
+  if (next && editing) return;
+  const changed = next !== view;
+  const before = shown;
+  view = next;
+  try { localStorage.setItem('cd.view', view ?? 'keys'); } catch {}
+  els.grid.hidden = Boolean(view);
+  for (const p of PANELS) p.panel.element.hidden = p.id !== view;
+  if (before !== view) {
+    PANELS.find((p) => p.id === before)?.panel.hide();
+    shown = view;
+    panelOf(view)?.show();
+    syncWants();
+  }
   if (changed && direction) {
-    const el = windows ? winPanel.element : els.grid;
+    const el = panelOf(view)?.element ?? els.grid;
     el.classList.remove('slide-left', 'slide-right');
     void el.offsetWidth;
     el.classList.add(direction > 0 ? 'slide-left' : 'slide-right');
   }
 }
 
+// Datos opcionales que pide esta tablet: los de sus teclas y, en Monitoreo, la música y el volumen.
+function syncWants() {
+  if (!deck) return;
+  conns.setWants({ ...conns.wantsOf(deck), ...(view === 'monitor' ? { music: true, audio: true } : {}) });
+}
+
+// Las páginas de botones y las pestañas fijas forman una sola fila; se recorre deslizando.
+const position = () => (view ? deck.pages.length + PANELS.findIndex((p) => p.id === view) : deck.pages.indexOf(currentPage()));
+function goToPosition(j, direction) {
+  if (j < 0 || j >= deck.pages.length + PANELS.length) return false;
+  if (j < deck.pages.length) goToPage(deck.pages[j].id, direction);
+  else { showView(PANELS[j - deck.pages.length].id, direction); renderPagebar(); }
+  return true;
+}
+
 function render() {
-  showView(onWindows && !editing);
+  showView(editing ? null : view);
   renderPagebar();
   renderGrid();
   renderDock();
@@ -136,7 +208,7 @@ function followApp() {
   const app = f ? conns.list().find((a) => a.key === f.key)?.live?.state?.app ?? null : null;
   if (!app || app === lastFocusApp || !deck) return;
   lastFocusApp = app;
-  if (!prefs.autoPages || editing || onWindows || document.querySelector('.scrim')) return;
+  if (!prefs.autoPages || editing || view || document.querySelector('.scrim')) return;
   const page = pageForApp(deck, app);
   const current = currentPage();
   if (page && page.id !== current?.id) {
@@ -171,13 +243,17 @@ function renderGrid(direction) {
   const keys = page.buttons.map((b) => {
     const type = b.action?.type;
     const el = renderKey(b, {
-      os: osFor(b.target), tag: tagFor(b.target), showHints: prefs.hints,
+      os: osFor(b.target), tag: tagFor(b.target), showHints: prefs.hints, solid: prefs.look === 'color', onMedia: (cmd) => mediaFromCard(b, cmd),
       as: type === 'volume' ? 'div' : 'button',
       live: type === 'stat' ? statText(b) : type === 'volume' ? conns.stateFor(b.target)?.state?.volume : null,
+      state: stateOf(b),
+      muted: isMuteKey(b.action) ? conns.mutedFor(b.target, b.action.cmd) : null,
       cycleIndex: type === 'cycle' ? conns.cycleIndex(b) : 0,
     });
     if (type === 'volume') { el.setAttribute('role', 'group'); wireVolume(el, b); }
-    if (type === 'stat' || type === 'volume') liveKeys.push({ b, el });
+    if (type === 'stat' || type === 'volume' || isMuteKey(b.action) || stateOf(b)) liveKeys.push({ b, el });
+    if (el.updateWidget) el.updateWidget(widgetData(b));
+    else if (b.action?.metric === 'weather') paintWeather(el, b);
     wireKey(el, page, b);
     return el;
   });
@@ -294,7 +370,9 @@ let liveKeys = [];
 
 function statText(b) {
   const metric = b.action.metric;
+  if (metric === 'weather') { const w = weatherFor(b.action.place).data; return w ? `${w.temp}°` : '—'; }
   if (metric === 'clock') return new Date().toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit', hour12: false });
+  if (integrationOf(b.action)) return statValue(b.action, conns.integFor(metric, b.target));
   const s = conns.stateFor(b.target)?.state;
   if (!s) return '—';
   if (metric === 'cpu') return s.cpu == null ? '—' : `${s.cpu} %`;
@@ -305,12 +383,105 @@ function statText(b) {
   return '—';
 }
 
+// Datos para una tarjeta: el texto de siempre más lo que necesita cada una.
+function widgetData(b) {
+  const { metric, place } = b.action;
+  const data = { text: statText(b) };
+  if (metric === 'weather') { const w = weatherFor(place); return { ...data, weather: w.data, error: w.error }; }
+  if (metric === 'calendar') return { ...data, events: conns.integFor('calendar', b.target) };
+  const s = conns.stateFor(b.target);
+  if (metric === 'cpu' || metric === 'ram') data.series = s?.history?.[metric];
+  if (metric === 'music' && s?.state?.track) {
+    const t = s.state.track;
+    data.track = t;
+    data.position = t.position + (t.playing ? (Date.now() - s.state.at) / 1000 : 0);
+    data.art = artFor(s.agent.key, t);
+  }
+  return data;
+}
+
+// Portada de la canción actual de cada computadora; se pide una vez por canción.
+const arts = new Map();
+function artFor(key, t) {
+  const id = [t.app, t.title, t.artist, t.album].join('|');
+  const have = arts.get(key);
+  if (have?.id === id) return have.image;
+  const entry = { id, image: null };
+  arts.set(key, entry);
+  conns.ask(key, { k: 'music.art' }).then((r) => {
+    // La canción pudo cambiar mientras llegaba: se vuelve a pedir con la siguiente lectura.
+    if (r.key !== id) { if (arts.get(key) === entry) setTimeout(() => { if (arts.get(key) === entry) arts.delete(key); }, 2000); return; }
+    entry.image = r.image;
+    updateLive();
+  }).catch(() => {});
+  return null;
+}
+
+// Clima por ciudad. La computadora guarda la respuesta 15 minutos; si falla se reintenta en 1.
+const weathers = new Map();
+const here = createHere({ allowed: () => prefs.here === true, onChange: () => updateLive() });
+async function myPlace() {
+  const p = await locate();
+  here.set(p);
+  prefs.here = true;
+  applyPrefs();
+  return p;
+}
+function weatherFor(saved) {
+  const place = here.resolve(saved);
+  const id = `${place.lat},${place.lon}`;
+  let w = weathers.get(id);
+  if (!w) weathers.set(id, w = { data: null, next: 0, error: false });
+  if (Date.now() >= w.next && conns.homeReady()) {
+    w.next = Date.now() + 60_000;
+    conns.askHome({ k: 'weather.get', lat: place.lat, lon: place.lon })
+      .then((r) => { w.data = r.weather; w.error = false; w.next = Date.now() + 15 * 60_000; })
+      .catch(() => { w.error = true; })
+      .finally(updateLive);
+  }
+  return w;
+}
+
+function paintWeather(el, b) {
+  const w = weatherFor(b.action.place).data;
+  const well = el.querySelector('.well');
+  if (!w || !well || b.image) return;
+  const [emoji] = weatherLook(w.code, w.day);
+  if (well.textContent !== emoji) well.textContent = emoji;
+}
+
+function mediaFromCard(b, cmd) {
+  if (editing) return;
+  haptic(10);
+  conns.run({ ...b, action: { type: 'media', cmd } }, { confirm: async () => false })
+    .then((rs) => { for (const r of rs) if (!r.ok) toast(`${r.agent.name}: ${r.error}`, true); }).catch((e) => toast(e.message, true));
+}
+
+function toggleListen(button) {
+  if (listener.active) return listener.stop();
+  const a = conns.listenAgent(button.target);
+  if (!a) return toast('No hay ninguna Mac conectada', true);
+  return listener.start(a.key, button.action);
+}
+
+// Estado real de una tecla (null si no tiene).
+const stateOf = (b) => (b.action.type === 'listen' ? listener.state() : hasState(b.action) ? keyState(b.action, conns.dataFor(b)) : null);
+
+function isMuteKey(a) { return a?.type === 'media' && Boolean(MUTE_STATE[a.cmd]); }
+
 function updateLive() {
   for (const { b, el } of liveKeys) {
-    if (b.action.type === 'stat') {
+    if (el.updateWidget) {
+      el.updateWidget(widgetData(b));
+    } else if (b.action.type === 'stat') {
+      if (b.action.metric === 'weather') paintWeather(el, b);
       const v = el.querySelector('.stat-value');
       const text = statText(b);
       if (v && v.textContent !== text) v.textContent = text;
+    } else if (stateOf(b)) {
+      applyState(el, stateOf(b));
+    } else if (isMuteKey(b.action)) {
+      applyMuted(el, b.action, conns.mutedFor(b.target, b.action.cmd), prefs.hints);
     } else {
       const slider = el.querySelector('.vol');
       const vol = conns.stateFor(b.target)?.state?.volume;
@@ -318,7 +489,9 @@ function updateLive() {
     }
   }
 }
-setInterval(() => { if (liveKeys.some(({ b }) => b.action.metric === 'clock')) updateLive(); }, 15_000);
+setInterval(() => { if (liveKeys.some(({ b }) => ['clock', 'weather', 'calendar'].includes(b.action.metric))) updateLive(); }, 15_000);
+// La barra de avance de la canción se mueve cada segundo.
+setInterval(() => { if (liveKeys.some(({ b, el }) => el.updateWidget && b.action.metric === 'music')) updateLive(); }, 1000);
 
 function wireVolume(el, button) {
   const slider = el.querySelector('.vol');
@@ -337,18 +510,40 @@ function wireVolume(el, button) {
   });
 }
 
+const askStep = (button) => (text, kind) => (kind === 'text' ? askText(text, { title: button.label }) : confirmModal(text, { title: button.label, okText: 'Sí' }));
+
+// Próximos eventos; los que traen enlace de reunión se abren en la computadora donde trabajas.
+function openAgenda(button) {
+  const events = conns.integFor('calendar', button.target);
+  if (!events) return toast('Configura tu calendario en el panel de la computadora, en Integraciones', true);
+  const next = upcoming(events);
+  const join = async (e) => {
+    try {
+      const rs = await conns.run({ label: e.title, target: 'focus', action: { type: 'open', target: e.link } }, { confirm: async () => false });
+      for (const r of rs) toast(r.ok ? `Abriendo la reunión en ${r.agent.name}` : r.error, !r.ok);
+    } catch (err) { toast(err.message, true); }
+  };
+  return openSheet(h('ul', { class: 'list' }, next.length ? next.map((e) => h('li', {},
+    h('span', { class: 'grow' }, h('div', { class: 't' }, e.title), h('div', { class: 's' }, [dayName(e.start), eventTime(e), e.place && !/^https?:/.test(e.place) ? e.place : '', e.cal].filter(Boolean).join(' · '))),
+    e.link ? h('button', { class: 'btn small accent', onclick: () => join(e) }, 'Entrar') : null))
+    : h('li', {}, h('span', { class: 'hint' }, 'Nada en los próximos 7 días.'))), { title: button.label });
+}
+
 async function press(el, button) {
   haptic(10);
   const type = button.action?.type;
   if (type === 'touchpad') return openTouchpad({ button, conns });
-  if (type === 'windows') { showView(true, 1); renderPagebar(); return; }
+  if (type === 'windows') { showView('windows', 1); renderPagebar(); return; }
   if (type === 'volume') return;
+  if (type === 'listen') return toggleListen(button);
+  if (type === 'stat' && button.action.metric === 'calendar') return openAgenda(button);
+  if (type === 'stat' && integrationOf(button.action)) return toast(`${button.label}: ${statText(button)}`);
   if (type === 'stat') {
     const t = conns.stateFor(button.target);
     return toast(t ? `${button.label}: ${statText(button)} · ${t.agent.name}` : 'No hay ninguna computadora conectada', !t);
   }
   try {
-    const results = await conns.run(button, { confirm: (msg) => confirmModal(msg, { title: button.label || 'Confirmar', okText: 'Sí, ejecutar', danger: true }) });
+    const results = await conns.run(button, { confirm: (msg) => confirmModal(msg, { title: button.label || 'Confirmar', okText: 'Sí, ejecutar', danger: true }), ask: askStep(button) });
     if (results.length === 0) return;
     const failed = results.filter((r) => !r.ok);
     if (type === 'cycle' && failed.length === 0) { renderGrid(); el = els.grid.querySelector(`[data-id="${button.id}"]`) ?? el; }
@@ -365,7 +560,7 @@ async function press(el, button) {
 
 function goToPage(id, direction) {
   if (!deck) return;
-  if (onWindows) { showView(false, direction); if (id === currentPage()?.id) { renderPagebar(); renderGrid(direction); return; } }
+  if (view) { showView(null, direction); if (id === currentPage()?.id) { renderPagebar(); renderGrid(direction); return; } }
   if (id === currentPage()?.id) return;
   pageId = id;
   try { localStorage.setItem('cd.page', pageId); } catch {}
@@ -377,7 +572,7 @@ function renderPagebar() {
   if (!deck) { els.pagebar.replaceChildren(); return; }
   const page = currentPage();
   const items = deck.pages.map((p, i) => h('button', {
-    'aria-current': String(!onWindows && p.id === page.id),
+    'aria-current': String(!view && p.id === page.id),
     'data-page': p.id,
     onclick: () => {
       if (Date.now() < suppressClickUntil) return;
@@ -386,7 +581,11 @@ function renderPagebar() {
     },
   }, p.apps?.length ? icon('sparkle', { size: 14 }) : null, p.name, editing && p.id === page.id ? icon('edit', { size: 14 }) : h('span', { class: 'count' }, String(p.buttons.length))));
   if (editing) { for (const b of items) wireTabDrag(b); items.push(h('button', { class: 'add', onclick: addPage, 'aria-label': 'Agregar página' }, icon('plus', { size: 16 }), 'Página')); }
-  else items.push(h('button', { class: 'win-tab', 'aria-current': String(onWindows), onclick: () => { if (!onWindows) { showView(true, 1); renderPagebar(); } } }, icon('windows', { size: 16 }), 'Ventanas'));
+  else items.push(...PANELS.map((p) => h('button', { class: 'win-tab', 'aria-current': String(view === p.id), onclick: () => {
+    if (Date.now() < suppressClickUntil || view === p.id) return;
+    showView(p.id, view === 'monitor' ? -1 : 1);
+    renderPagebar();
+  } }, icon(p.icon, { size: 16 }), p.name)));
   els.pagebar.replaceChildren(...items);
   els.pagebar.querySelector('[aria-current="true"]')?.scrollIntoView({ inline: 'nearest', block: 'nearest' });
 }
@@ -401,23 +600,20 @@ function renderPagebar() {
     const quick = Date.now() - s.t < 700;
     s = null;
     if (quick && Math.abs(dx) > 70 && Math.abs(dy) < 60) {
-      const i = onWindows ? deck.pages.length : deck.pages.indexOf(currentPage());
-      const j = i + (dx < 0 ? 1 : -1);
-      if (j >= 0 && j <= deck.pages.length) {
-        suppressClickUntil = Date.now() + 350;
-        haptic(6);
-        if (j === deck.pages.length) { showView(true, 1); renderPagebar(); } else goToPage(deck.pages[j].id, dx < 0 ? 1 : -1);
-      }
+      const dir = dx < 0 ? 1 : -1;
+      if (goToPosition(position() + dir, dir)) { suppressClickUntil = Date.now() + 350; haptic(6); }
     }
   });
 }
 
 document.addEventListener('keydown', (e) => {
   if (!deck || document.querySelector('.scrim') || e.target.closest?.('input, textarea, select')) return;
-  const i = onWindows ? deck.pages.length : deck.pages.indexOf(currentPage());
-  if (e.key === 'ArrowRight' && i === deck.pages.length - 1) { showView(true, 1); renderPagebar(); }
-  else if (e.key === 'ArrowRight' && i < deck.pages.length - 1) goToPage(deck.pages[i + 1].id, 1);
-  if (e.key === 'ArrowLeft' && i > 0) goToPage(deck.pages[i - 1].id, -1);
+  if (editing && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); undo(); return; }
+  if (editing) {
+    const i = deck.pages.indexOf(currentPage()) + (e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0);
+    if (deck.pages[i] && deck.pages[i] !== currentPage()) goToPage(deck.pages[i].id, e.key === 'ArrowRight' ? 1 : -1);
+  } else if (e.key === 'ArrowRight') goToPosition(position() + 1, 1);
+  else if (e.key === 'ArrowLeft') goToPosition(position() - 1, -1);
 });
 
 // --- Edición -----------------------------------------------------------------------------
@@ -430,6 +626,30 @@ function setEditing(v) {
 els.edit.addEventListener('click', () => setEditing(!editing));
 els.done.addEventListener('click', () => setEditing(false));
 
+// Deshacer: guarda cómo estaban los botones antes de cada cambio, venga de esta tablet, de otra o
+// de un asistente. Se olvida al cerrar la app.
+const undoStack = [];
+let undoing = false;
+function remember(before, after) {
+  if (!before || undoing || JSON.stringify(before) === JSON.stringify(after)) return;
+  undoStack.push(before);
+  if (undoStack.length > 30) undoStack.shift();
+  syncUndo();
+}
+function syncUndo() { $('edit-undo').hidden = undoStack.length === 0; }
+async function undo() {
+  const before = undoStack.pop();
+  if (!before || undoing) return;
+  undoing = true;
+  try {
+    await conns.saveDeck(before);
+    if (!currentPage() || !deck.pages.some((p) => p.id === pageId)) { pageId = deck.pages[0].id; render(); }
+    toast('Cambio deshecho');
+  } catch (e) { undoStack.push(before); toast(e.message, true); } finally { undoing = false; syncUndo(); }
+}
+const UNDO = { label: 'Deshacer', run: undo };
+$('edit-undo').addEventListener('click', undo);
+
 async function mutateDeck(fn) {
   const next = structuredClone(deck);
   fn(next);
@@ -437,7 +657,7 @@ async function mutateDeck(fn) {
   await conns.saveDeck(next);
 }
 
-const editorContext = () => ({ agents: conns.list(), osFor });
+const editorContext = () => ({ agents: conns.list(), osFor, findPlace: async (query) => (await conns.askHome({ k: 'weather.find', query })).places, myPlace, options: (list, target) => conns.integOptions(list, target) });
 
 function addButton(page) {
   openAddSheet({
@@ -498,7 +718,7 @@ async function openAutomations(initialKey) {
   function edit(a, isNew) {
     const agent = conns.list().find((x) => x.key === key);
     openAutomationEditor({
-      automation: a, isNew, currentApp: agent?.live?.state?.app ?? null,
+      automation: a, isNew, currentApp: agent?.live?.state?.app ?? null, options: (list) => conns.integOptions(list, agent?.id),
       onSave: (saved) => save(isNew ? [...current, saved] : current.map((x) => (x.id === saved.id ? saved : x))),
       onDelete: async () => {
         if (await confirmModal(`Se eliminará “${a.name}”.`, { title: 'Eliminar automatización', okText: 'Eliminar', danger: true })) save(current.filter((x) => x.id !== a.id)).catch((e) => toast(e.message, true));
@@ -526,7 +746,7 @@ function editButton(page, button) {
       .then(() => toast('Botón duplicado')).catch((e) => toast(e.message, true)),
     onDelete: async () => {
       if (await confirmModal(`Se eliminará “${button.label || 'sin nombre'}”.`, { title: 'Eliminar botón', okText: 'Eliminar', danger: true })) {
-        mutateDeck((d) => withPage(d, (p, i) => p.buttons.splice(i, 1))).catch((e) => toast(e.message, true));
+        mutateDeck((d) => withPage(d, (p, i) => p.buttons.splice(i, 1))).then(() => toast('Botón eliminado', false, UNDO)).catch((e) => toast(e.message, true));
       }
     },
   });
@@ -577,7 +797,7 @@ function moveButton(fromId, buttonId, toId) {
     if (i < 0) return;
     const [b] = from.buttons.splice(i, 1);
     d.pages.find((p) => p.id === toId).buttons.push(b);
-  }).then(() => toast(`Movido a “${to?.name ?? 'otra página'}”`)).catch((e) => { toast(e.message, true); renderGrid(); });
+  }).then(() => toast(`Movido a “${to?.name ?? 'otra página'}”`, false, UNDO)).catch((e) => { toast(e.message, true); renderGrid(); });
 }
 
 function pickPageFor(page, button) {
@@ -610,7 +830,7 @@ function editPage(page) {
     }),
     onDelete: async () => {
       if (await confirmModal(`Se eliminará la página “${page.name}” con sus ${page.buttons.length} botones.`, { title: 'Eliminar página', okText: 'Eliminar', danger: true })) {
-        mutateDeck((d) => { d.pages = d.pages.filter((p) => p.id !== page.id); }).catch((e) => toast(e.message, true));
+        mutateDeck((d) => { d.pages = d.pages.filter((p) => p.id !== page.id); }).then(() => toast('Página eliminada', false, UNDO)).catch((e) => toast(e.message, true));
       }
     },
     onMove: (dir) => mutateDeck((d) => {
@@ -686,28 +906,41 @@ function openSettings() {
       const next = validateDeck(JSON.parse(await f.text()));
       if (await confirmModal(`Se reemplazarán todos tus botones por los de “${f.name}” (${next.pages.length} páginas).`, { title: 'Importar botones', okText: 'Reemplazar', danger: true })) {
         await conns.saveDeck(next);
-        toast('Botones importados');
+        toast('Botones importados', false, UNDO);
       }
     } catch (e) { toast(`No se pudo importar: ${e.message}`, true); }
     importInput.value = '';
   });
 
   const theme = segmented([['auto', 'Automático'], ['light', 'Claro'], ['dark', 'Oscuro']], prefs.theme, (v) => { prefs.theme = v; applyPrefs(); });
+  const look = segmented([['relief', 'Relieve'], ['color', 'Color']], prefs.look, (v) => { prefs.look = v; applyPrefs(); renderGrid(); });
+  const bg = segmented([['warm', 'Cálido'], ['violet', 'Violeta'], ['ocean', 'Océano'], ['plain', 'Liso']], prefs.bg, (v) => { prefs.bg = v; applyPrefs(); });
   const density = segmented([['s', 'Compacto'], ['m', 'Normal'], ['l', 'Grande']], prefs.density, (v) => { prefs.density = v; applyPrefs(); });
   const hints = segmented([['on', 'Mostrar'], ['off', 'Ocultar']], prefs.hints ? 'on' : 'off', (v) => { prefs.hints = v === 'on'; applyPrefs(); renderGrid(); });
   const auto = segmented([['on', 'Activado'], ['off', 'Desactivado']], prefs.autoPages ? 'on' : 'off', (v) => { prefs.autoPages = v === 'on'; applyPrefs(); });
   const awake = segmented([['on', 'Sí'], ['off', 'No']], prefs.keepAwake ? 'on' : 'off', (v) => { prefs.keepAwake = v === 'on'; applyPrefs(); syncWakeLock(); });
   const notifMode = segmented([['banner', 'Aviso discreto'], ['count', 'Solo contador'], ['off', 'Apagadas']], prefs.notifs, (v) => { prefs.notifs = v; applyPrefs(); notifCenter.refresh(); if (v !== 'banner') notifCenter.hideBanner(); });
 
+  const yesNo = (on, set) => segmented([['on', 'Sí'], ['off', 'No']], on ? 'on' : 'off', (v) => set(v === 'on'));
+  const listenBg = yesNo(listenOptions().background, (background) => setListenOptions({ background }));
+  const listenLow = yesNo(listenOptions().low, (low) => setListenOptions({ low }));
+
   settingsAgents = h('ul', { class: 'list' });
   const sheet = openSheet([
     h('div', { class: 'section-title' }, 'Apariencia'),
     field('Tema', theme.element),
+    field('Estilo de las teclas', look.element, 'Color pinta todas las teclas de su color. En Relieve puedes elegir el color sólido tecla por tecla.'),
+    field('Fondo', bg.element),
     field('Tamaño de las teclas', density.element),
     field('Atajos debajo del nombre', hints.element, 'Muestra las teclas reales (⌘ C en Mac, Ctrl C en Windows) según la computadora en uso.'),
     field('Mantener la pantalla encendida', awake.element, 'Mientras ControlDeck esté abierto y a la vista, la tablet no se apaga sola.'),
     field('Notificaciones de las computadoras', notifMode.element, 'Aviso discreto: una línea arriba que se va sola, sin sonido. Solo contador: únicamente el número en la campana.'),
     field('Cambiar de página según la app', auto.element, 'Si una página tiene apps asociadas (se editan tocando su nombre en modo edición), se abre sola cuando esa app pasa al frente.'),
+
+    h('div', { class: 'section-title' }, 'Escuchar aquí'),
+    h('p', { class: 'hint' }, 'El botón de audífonos de arriba manda el sonido de la Mac a esta tablet o teléfono. Mientras suena, muestra el retraso.'),
+    field('Seguir con la pantalla bloqueada', listenBg.element, 'Lo intenta; no todos los dispositivos lo permiten.'),
+    field('Menos retraso', listenLow.element, 'Puede cortarse más. En iPhone y iPad no suena si el modo silencio está activado.'),
 
     h('div', { class: 'section-title' }, 'Computadoras'),
     settingsAgents,
@@ -751,6 +984,9 @@ function openSettings() {
       } }, icon('download', { size: 18 }), 'Exportar'),
       h('button', { class: 'btn', onclick: () => importInput.click() }, icon('upload', { size: 18 }), 'Importar'),
       importInput),
+    h('div', { class: 'section-title' }, 'Tablets viejas'),
+    h('p', { class: 'hint' }, 'El modo sencillo usa colores planos y sin animaciones. Sirve para tocar los botones; se editan en la app completa.'),
+    h('div', { class: 'actions', style: { justifyContent: 'flex-start', marginTop: '0' } }, h('a', { class: 'btn', href: '/simple' }, 'Abrir modo sencillo')),
     h('p', { class: 'hint' }, 'Consejo: en el navegador usa “Agregar a pantalla de inicio” para abrir ControlDeck como app a pantalla completa.'),
     supportSection(),
   ], { title: 'Ajustes', onClose: () => { settingsAgents = null; } });
@@ -787,7 +1023,7 @@ els.settings.addEventListener('click', () => { if (!settingsSheet || settingsShe
 
 // Mantener la pantalla encendida mientras la app está abierta.
 const keepAwake = createKeepAwake();
-function syncWakeLock() { keepAwake.set(prefs.keepAwake); }
+function syncWakeLock() { keepAwake.set(prefs.keepAwake || (listener.active && !listener.background)); }
 syncWakeLock();
 
 // App instalable y que abre al instante.

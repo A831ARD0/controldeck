@@ -7,7 +7,8 @@ import { localMacs } from './wol.js';
 
 const AUTH_TIMEOUT_MS = 15_000;
 const PAIR_TIMEOUT_MS = 130_000;
-const MAX_MSGS_PER_SEC = 60;
+const MAX_MSGS_PER_SEC = 60; // antes de entrar
+const MAX_MSGS_READY = 150; // el touchpad y las confirmaciones del sonido van seguidos
 const PRE_AUTH_MAX_BYTES = 8 * 1024;
 
 export function handleConnection(ws, ip, ctx) {
@@ -117,13 +118,21 @@ export function handleConnection(ws, ip, ctx) {
 
   async function onRequest(p) {
     if (p.k === 'pointer') return void executor.pointer(device, p);
-    if (p.k === 'state.want') return void activity.want(session, { music: p.music === true });
+    if (p.k === 'state.want') {
+      activity.want(session, { music: p.music === true, audio: p.audio === true });
+      ctx.integrations.want(session, p);
+      ctx.headphones.want(session, p.phones === true);
+      return void send({ k: 'integ', ...ctx.integrations.snapshot() });
+    }
     if (p.k === 'windows.watch') return void (p.on === true ? ctx.windowsWatch.add(session) : ctx.windowsWatch.remove(session));
+    if (p.k === 'monitor.watch') return void (p.on === true ? ctx.monitor.add(session) : ctx.monitor.remove(session));
+    if (p.k === 'listen.ack') return void ctx.listen.ack(session, p.n);
+    if (p.k === 'listen.stop') return void ctx.listen.remove(session);
     const reqId = Number.isSafeInteger(p.reqId) ? p.reqId : null;
     const reply = (body) => send({ k: 'result', reqId, ...body });
     try {
       switch (p.k) {
-        case 'ping': return reply({ ok: true });
+        case 'ping': return reply({ ok: true, now: Date.now() });
         case 'deck.get': return reply({ ok: true, deck: store.getDeck() });
         case 'deck.save': {
           const deck = store.saveDeck(p.deck);
@@ -158,6 +167,19 @@ export function handleConnection(ws, ip, ctx) {
         }
         case 'notifs.get':
           return reply({ ok: true, supported: ctx.notifier.supported, ...ctx.notifier.snapshot() });
+        case 'weather.find':
+          return reply({ ok: true, places: await ctx.weather.find(p.query) });
+        case 'weather.get':
+          return reply({ ok: true, weather: await ctx.weather.get(p.lat, p.lon) });
+        case 'integ.options':
+          return reply({ ok: true, options: await ctx.integrations.options(p.kind) });
+        case 'phones.list':
+          return reply({ ok: true, list: await ctx.headphones.list() });
+        case 'listen.start':
+          ctx.listen.add(session, { bin: p.bin === true });
+          return reply({ ok: true });
+        case 'music.art':
+          return reply({ ok: true, ...await ctx.artwork.get() });
         case 'log.get':
           return reply({ ok: true, log: executor.getLog().slice(0, 50) });
         default:
@@ -171,7 +193,7 @@ export function handleConnection(ws, ip, ctx) {
   ws.on('message', (data, isBinary) => {
     const now = Date.now();
     if (now - msgWindow > 1000) { msgWindow = now; msgCount = 0; }
-    if (++msgCount > MAX_MSGS_PER_SEC) return fail('rate-limited', 'Demasiados mensajes', 4008);
+    if (++msgCount > (state === 'ready' ? MAX_MSGS_READY : MAX_MSGS_PER_SEC)) return fail('rate-limited', 'Demasiados mensajes', 4008);
     if (isBinary) return fail('protocol', 'Solo se aceptan mensajes de texto');
     if (state !== 'ready' && data.length > PRE_AUTH_MAX_BYTES) return fail('protocol', 'Mensaje demasiado grande', 1009);
     let msg;
@@ -194,13 +216,19 @@ export function handleConnection(ws, ip, ctx) {
     clearTimeout(deadline);
     if (pendingId) pairing.cancel(pendingId);
     hub.remove(session);
-    activity.want(session, { music: false });
+    activity.want(session, { music: false, audio: false });
+    ctx.integrations.want(session, null);
     ctx.windowsWatch.remove(session);
+    ctx.monitor.remove(session);
+    ctx.headphones.want(session, false);
+    ctx.listen.remove(session);
   });
 
   const session = {
     get deviceId() { return device?.id ?? null; },
     send,
+    sendBytes(bytes) { if (channel && ws.readyState === 1) ws.send(channel.wrapBytes(bytes)); },
+    get buffered() { return ws.bufferedAmount; },
     kick() { ws.close(4003, 'revoked'); },
   };
   return session;

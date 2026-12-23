@@ -3,10 +3,12 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { validateAction, actionTypes, parseKeys, resolveMods, classifyOpenTarget, expandText, ActionError, TABLET_ACTIONS, isValidMac, WINDOW_OPS, WINDOW_OP_NAMES, windowFrame, isWindowId, isTabId, findOpenSite } from '../shared/actions.js';
+import { validateAction, actionTypes, parseKeys, resolveMods, classifyOpenTarget, expandText, ActionError, TABLET_ACTIONS, isValidMac, WINDOW_OPS, WINDOW_OP_NAMES, windowFrame, isWindowId, isTabId, findOpenSite, INTEGRATIONS, FLOW_STEPS } from '../shared/actions.js';
 import { sendWol as defaultSendWol } from './wol.js';
 
-const TYPE_NAMES = { hotkey: 'atajos', text: 'texto', open: 'abrir', media: 'multimedia', power: 'energía', script: 'scripts', clipboard: 'portapapeles', wake: 'encender otras computadoras', mouse: 'mouse', window: 'ventanas' };
+const TYPE_NAMES = { hotkey: 'atajos', text: 'texto', open: 'abrir', media: 'multimedia', power: 'energía', script: 'scripts', clipboard: 'portapapeles', wake: 'encender otras computadoras', mouse: 'mouse', window: 'ventanas', http: 'peticiones HTTP', integrations: 'integraciones' };
+// Permiso del panel que cubre cada tipo de acción.
+const policyKey = (t) => (t === 'headphones' ? 'media' : t !== 'http' && INTEGRATIONS.includes(t) ? 'integrations' : t);
 const CLIPBOARD_MAX = 1024 * 1024;
 const SCRIPT_EXT = { mac: ['.sh', '.command', '.applescript', '.scpt'], win: ['.ps1', '.bat', '.cmd'] };
 
@@ -19,10 +21,16 @@ export function describeAction(a) {
     case 'power': return `Energía: ${a.cmd}`;
     case 'script': return `Script ${a.name}`;
     case 'multi': return `Secuencia de ${a.steps.length} pasos`;
+    case 'headphones': return `Audífonos: ${a.name}`;
     case 'delay': return `Pausa ${a.ms} ms`;
     case 'clipboard': return 'Pasar lo copiado';
     case 'wake': return 'Encender computadora';
     case 'window': return `Ventana activa: ${WINDOW_OP_NAMES[a.op]?.toLowerCase()}`;
+    case 'http': return `${a.method} ${new URL(a.url).host}`;
+    case 'ha': return `Home Assistant: ${a.entity}`;
+    case 'obs': return `OBS: ${a.op}${a.name ? ` ${a.name.slice(0, 40)}` : ''}`;
+    case 'twitch': return `Twitch: ${a.op}`;
+    case 'discord': return `Discord: ${a.op}`;
     default: return a.type;
   }
 }
@@ -55,7 +63,7 @@ function createRateLimiter({ perSecond = 20, burst = 40 } = {}) {
   };
 }
 
-export function createExecutor({ driver, store, logSize = 200, sendWol = defaultSendWol }) {
+export function createExecutor({ driver, store, logSize = 200, sendWol = defaultSendWol, onMedia = () => {}, integrations = null, headphones = null }) {
   const log = [];
   const allow = createRateLimiter();
   // El touchpad manda muchos movimientos por segundo; tiene su propio límite.
@@ -67,16 +75,51 @@ export function createExecutor({ driver, store, logSize = 200, sendWol = default
     if (log.length > logSize) log.shift();
   }
 
-  async function runOne(a) {
+  // Condición de una secuencia. Si no se puede saber, la secuencia se detiene: no se adivina.
+  async function holds(c) {
+    let v = null;
+    if (c.what === 'app') {
+      const norm = (s) => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+      const app = norm(await driver.frontmostApp().catch(() => ''));
+      if (app) v = app.includes(norm(c.value));
+    } else if (c.what === 'mic' || c.what === 'sound') {
+      const r = await driver.audio?.().catch(() => null);
+      v = r?.[c.what === 'mic' ? 'micMuted' : 'muted'] ?? null;
+    } else if (c.what === 'music') {
+      if (driver.nowPlaying) v = (await driver.nowPlaying())?.playing === true;
+    } else {
+      requireAllowed('integrations');
+      v = await integrations.condition(c.what, c.value);
+    }
+    if (typeof v !== 'boolean') throw new ActionError('No se pudo comprobar la condición; la secuencia se detuvo');
+    return c.not ? !v : v;
+  }
+
+  async function runSteps(steps) {
+    const vars = {};
+    let run = true;
+    for (const s of steps) {
+      if (s.type === 'if') run = await holds(s);
+      else if (s.type === 'else') run = !run;
+      else if (s.type === 'end') run = true;
+      else if (!run) continue;
+      else if (s.type === 'ask') {
+        if (s.kind === 'text') vars.answer = s.answer;
+      } else await runOne(s, vars);
+    }
+  }
+
+  async function runOne(a, vars = {}) {
     switch (a.type) {
       case 'hotkey': {
         const combo = parseKeys(a[driver.os] || a.keys);
         return driver.hotkey({ mods: resolveMods(combo.mods, driver.os), key: combo.key });
       }
       case 'text':
-        return driver.text(a.raw ? a.text : await expandText(a.text, { readClipboard: () => driver.readClipboard() }));
+        return driver.text(a.raw ? a.text : await expandText(a.text, { readClipboard: () => driver.readClipboard(), answer: vars.answer }));
       case 'open': {
-        const target = classifyOpenTarget(a.target);
+        const raw = vars.answer === undefined ? a.target : a.target.replaceAll('{respuesta}', () => (/^(https?|mailto):/i.test(a.target) ? encodeURIComponent(vars.answer) : vars.answer));
+        const target = classifyOpenTarget(raw);
         // Un sitio que ya está abierto se trae al frente en vez de abrir otra pestaña.
         if (target.kind === 'url' && /^https?:/.test(target.value) && !a.newTab && driver.listWindows && driver.windowDo && store.getPolicy().allow.window) {
           // La lista sin recortar: trae la ruta de cada pestaña, que no se le manda a la tablet.
@@ -94,6 +137,9 @@ export function createExecutor({ driver, store, logSize = 200, sendWol = default
         return driver.media(a.cmd, a.value);
       case 'power':
         return driver.power(a.cmd);
+      case 'headphones':
+        if (!headphones) throw new ActionError('Esta computadora no puede conectar audífonos');
+        return headphones.toggle(a.device);
       case 'script':
         return driver.runScript(resolveScript(store.scriptsDir, a.name, driver.os));
       case 'delay':
@@ -102,8 +148,10 @@ export function createExecutor({ driver, store, logSize = 200, sendWol = default
         if (!driver.windowDo) throw new ActionError('Esta computadora no puede acomodar ventanas');
         return driver.windowDo({ id: 'front', op: a.op, frame: windowFrame(a.op) });
       case 'multi':
-        for (const step of a.steps) await runOne(step);
-        return undefined;
+        return runSteps(a.steps);
+      case 'http': case 'ha': case 'obs': case 'twitch': case 'discord':
+        if (!integrations) throw new ActionError('Esta computadora no tiene integraciones');
+        return integrations.run(a, vars);
       default:
         throw new ActionError('Tipo de acción desconocido');
     }
@@ -213,15 +261,24 @@ export function createExecutor({ driver, store, logSize = 200, sendWol = default
         if (!allow(device?.id ?? 'local')) throw new ActionError('Demasiadas acciones seguidas; espera un momento');
         const policy = store.getPolicy();
         for (const t of actionTypes(a)) {
-          if (t === 'delay') continue;
-          if (!policy.allow[t]) throw new ActionError(`Esta computadora no permite acciones de ${TYPE_NAMES[t] ?? t}. Actívalas en la configuración del agente.`);
+          if (FLOW_STEPS.includes(t)) continue;
+          const key = policyKey(t);
+          if (!policy.allow[key]) throw new ActionError(`Esta computadora no permite acciones de ${TYPE_NAMES[key] ?? key}. Actívalas en la configuración del agente.`);
           if (policy.confirm[t] && !confirmed) throw new ActionError('Esta acción necesita confirmación');
         }
-        const job = queue.then(() => runOne(a));
-        queue = job.catch(() => {});
-        await job;
+        const unanswered = (x) => (x.steps ?? []).some((s) => s.type === 'ask' && (s.kind === 'text' ? typeof s.answer !== 'string' : s.answer !== true));
+        if (a.type === 'multi' && unanswered(a)) throw new ActionError('Esta secuencia hace una pregunta: ejecútala desde la tablet');
+        if (INTEGRATIONS.includes(a.type) || a.type === 'headphones') {
+          // Un servicio lento, o unos audífonos que tardan en conectar, no debe detener el teclado ni el mouse: va fuera de la fila.
+          await runOne(a);
+        } else {
+          const job = queue.then(() => runOne(a));
+          queue = job.catch(() => {});
+          await job;
+        }
         entry.ok = true;
         record(entry);
+        if (actionTypes(a).some((t) => t === 'media' || t === 'headphones')) onMedia();
         return { ok: true };
       } catch (err) {
         entry.error = err instanceof ActionError ? err.message : String(err.message ?? err).slice(0, 300);

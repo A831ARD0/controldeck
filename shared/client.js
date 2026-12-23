@@ -125,7 +125,12 @@ export function createAgentClient({ proto, WebSocketImpl, url, device, pinnedAge
       channel = null;
       emit({ type: 'status', status: 'connecting' });
       ws = new WebSocketImpl(url);
+      ws.binaryType = 'arraybuffer';
       ws.onmessage = (ev) => {
+        if (ev.data instanceof ArrayBuffer) { // sonido
+          const bytes = authed && channel?.unwrapBytes(new Uint8Array(ev.data));
+          return bytes ? emit({ type: 'message', payload: { k: 'audio', bytes } }) : fail('tampered', 'Mensaje alterado o repetido; conexión cerrada por seguridad');
+        }
         let msg;
         try { msg = JSON.parse(typeof ev.data === 'string' ? ev.data : String(ev.data)); } catch { return fail('protocol', 'Mensaje inválido'); }
         if (msg && msg.t === 'm') {

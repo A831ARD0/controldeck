@@ -35,6 +35,7 @@ export const PRESET_CATEGORIES = [
   {
     id: 'meet', name: 'Reuniones', color: '#e5484d',
     items: [
+      { label: 'Micrófono', icon: '🎙️', action: { type: 'media', cmd: 'micmute' } },
       { label: 'Zoom: micrófono', icon: '🎙️', action: hk('alt+a', { mac: 'cmd+shift+a' }) },
       { label: 'Zoom: cámara', icon: '📹', action: hk('alt+v', { mac: 'cmd+shift+v' }) },
       { label: 'Teams: micrófono', icon: '🎙️', action: hk('mod+shift+m') },
@@ -63,6 +64,9 @@ export const PRESET_CATEGORIES = [
       { label: 'Bajar volumen', icon: '🔉', action: { type: 'media', cmd: 'voldown' } },
       { label: 'Subir volumen', icon: '🔊', action: { type: 'media', cmd: 'volup' } },
       { label: 'Silencio', icon: '🔇', action: { type: 'media', cmd: 'mute' } },
+      { label: 'Micrófono', icon: '🎙️', action: { type: 'media', cmd: 'micmute' } },
+      { label: 'Audífonos a la Mac', icon: 'i:phones', setup: true, action: { type: 'headphones' } },
+      { label: 'Escuchar aquí', icon: 'i:volume', action: { type: 'listen' } },
     ],
   },
   {
@@ -90,6 +94,12 @@ PRESET_CATEGORIES.splice(1, 0, {
     { label: 'App al frente', icon: '🪟', action: { type: 'stat', metric: 'app' } },
     { label: 'Hora', icon: '🕒', action: { type: 'stat', metric: 'clock' } },
     { label: 'Sonando', icon: '🎵', action: { type: 'stat', metric: 'music' } },
+    { label: 'Tarjeta de música', icon: 'i:music', size: 'large', action: { type: 'stat', metric: 'music' } },
+    { label: 'Clima', icon: '⛅', size: 'large', setup: true, action: { type: 'stat', metric: 'weather' } },
+    { label: 'Reloj', icon: 'i:clock', size: 'wide', action: { type: 'stat', metric: 'clock' } },
+    { label: 'CPU', icon: 'i:bolt', size: 'wide', action: { type: 'stat', metric: 'cpu' } },
+    { label: 'Agenda', icon: 'i:date', size: 'large', action: { type: 'stat', metric: 'calendar' } },
+    { label: 'Próximo evento', icon: '📅', action: { type: 'stat', metric: 'calendar' } },
     { label: 'Presentación', icon: '📽️', action: { type: 'cycle', steps: [
       { label: 'Iniciar', action: { type: 'hotkey', keys: 'f5', mac: 'cmd+shift+enter' } },
       { label: 'Terminar', action: { type: 'hotkey', keys: 'escape' } },
@@ -108,6 +118,35 @@ PRESET_CATEGORIES.splice(2, 0, {
     { label: 'Minimizar', icon: '➖', action: { type: 'window', op: 'minimize' } },
     { label: 'Arriba', icon: '⬆️', action: { type: 'window', op: 'top' } },
     { label: 'Abajo', icon: '⬇️', action: { type: 'window', op: 'bottom' } },
+  ],
+});
+
+// setup: falta elegir algo, así que se abre el editor en vez de agregarla directo.
+PRESET_CATEGORIES.push({
+  id: 'stream', name: 'Streaming', color: '#8b5cf6',
+  items: [
+    { label: 'En vivo', icon: 'i:live', action: { type: 'obs', op: 'stream' } },
+    { label: 'Grabar', icon: 'i:record', action: { type: 'obs', op: 'record' } },
+    { label: 'Pausar grabación', icon: 'i:pause', action: { type: 'obs', op: 'pause' } },
+    { label: 'Escena', icon: 'i:layers', setup: true, action: { type: 'obs', op: 'scene' } },
+    { label: 'Silenciar fuente', icon: 'i:mic', setup: true, action: { type: 'obs', op: 'mute' } },
+    { label: 'Guardar repetición', icon: 'i:repeat', action: { type: 'obs', op: 'replay' } },
+    { label: 'Cámara virtual', icon: 'i:camera', action: { type: 'obs', op: 'vcam' } },
+    { label: 'Discord: micrófono', icon: 'i:mic', action: { type: 'discord', op: 'mute' } },
+    { label: 'Discord: ensordecer', icon: 'i:phones', action: { type: 'discord', op: 'deafen' } },
+    { label: 'Crear clip', icon: 'i:film', action: { type: 'twitch', op: 'clip' } },
+    { label: 'Marcar momento', icon: 'i:star', action: { type: 'twitch', op: 'marker' } },
+    { label: 'Mensaje al chat', icon: 'i:chat', setup: true, action: { type: 'twitch', op: 'chat' } },
+    { label: 'Espectadores', icon: '👀', action: { type: 'stat', metric: 'twitch' } },
+  ],
+}, {
+  id: 'home', name: 'Casa y web', color: '#0ea5a4',
+  items: [
+    { label: 'Luz', icon: '💡', setup: true, action: { type: 'ha', op: 'toggle' } },
+    { label: 'Escena de casa', icon: 'i:home', setup: true, action: { type: 'ha', op: 'on' } },
+    { label: 'Sensor', icon: '🌡️', setup: true, action: { type: 'stat', metric: 'ha' } },
+    { label: 'Webhook', icon: 'i:globe', setup: true, action: { type: 'http', method: 'POST' } },
+    { label: 'Buscar en Google', icon: 'i:search', action: { type: 'multi', steps: [{ type: 'ask', kind: 'text', text: '¿Qué quieres buscar?' }, { type: 'open', target: 'https://www.google.com/search?q={respuesta}', newTab: true }] } },
   ],
 });
 

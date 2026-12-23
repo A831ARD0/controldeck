@@ -22,6 +22,10 @@ Una tablet emparejada puede escribir y usar atajos como si fuera el teclado de l
 | Acceso por Tailscale | `tailscale serve` solo dentro de la tailnet (nunca Funnel), HTTPS con certificado de *.ts.net, en su propio puerto (4443). Se aceptan orígenes solo de la tailnet propia. La IP real detrás del proxy se toma de X-Forwarded-For únicamente si la conexión viene de 127.0.0.1 | `agent/tailscale.js` |
 | Asistente de IA | La dirección del servidor solo se configura en el panel de la computadora, nunca desde la tablet. La respuesta del modelo se valida como cualquier tecla. Máximo 8 peticiones por minuto por tablet | `agent/ai.js` |
 | Automatizaciones | Se validan al guardarse; no admiten energía, scripts ni acciones de la tablet. El panel puede apagarlas todas | `validateAutomations` |
+| Claves de integraciones | Se escriben solo en el panel de la computadora y se guardan en `integrations.json` (0600). Ni la tablet ni el panel las reciben de vuelta. Una clave guardada no se reutiliza si cambia la dirección del servidor | `agent/integrations/` |
+| Una tecla HTTP manda la clave a otro sitio | Cada credencial queda ligada a su origen exacto y no se siguen redirecciones. La respuesta no llega a la tablet | `agent/integrations/http.js` |
+| Abrir la casa desde la tablet | Las cerraduras y alarmas de Home Assistant no se aceptan | `HA_DOMAINS` |
+| Un asistente de IA cambia o ejecuta botones | MCP apagado de fábrica, con permiso aparte para ejecutar. Sin energía ni scripts, tampoco dentro de secuencias. Entra por el panel local, con su token | `agent/mcp.js` |
 | Saturación | Límite de conexiones (32 en total, 8 por IP), 60 mensajes por segundo, 20 acciones por segundo, 6 intentos de emparejamiento por IP cada 10 minutos, máximo 3 solicitudes pendientes, mensajes de 8 KB antes de autenticar | varios |
 | Robo de datos del agente por otro usuario del equipo | Carpeta 0700 y archivos 0600, escritos de forma atómica | `agent/store.js` |
 | Acciones peligrosas por accidente | Energía y scripts piden confirmación, y el agente la vuelve a exigir aunque la tablet no la pida | `executor.js` |
@@ -39,11 +43,21 @@ Una tablet emparejada puede escribir y usar atajos como si fuera el teclado de l
 7. **Encender a distancia** usa paquetes de difusión sin cifrar en la red local, como todo Wake-on-LAN. Solo pueden despertar la computadora, no controlarla. Las direcciones MAC se comparten únicamente con tablets ya autenticadas.
 8. **Descubrimiento en red sin autenticar.** Otra máquina puede anunciarse con un nombre falso. Solo se confía en una computadora después de aprobar el código en su propia pantalla.
 
+9. **Las teclas HTTP salen desde la computadora.** Una tablet emparejada puede hacer que mande peticiones a cualquier dirección, incluidos equipos de la red local y la propia computadora. No ve la respuesta, solo si salió bien. Se apaga en el panel ("Mandar peticiones HTTP y webhooks").
+10. **Las claves de integraciones no están cifradas en disco** (igual que el punto 3). La dirección `.ics` privada también es una clave: quien la tenga puede ver el calendario.
+11. **Lo escrito en una tecla HTTP** (dirección y contenido) se guarda con los botones, llega a las tablets emparejadas y sale en el respaldo. Muchos webhooks llevan su clave en la dirección.
+12. **Home Assistant por `http://` y OBS por `ws://`** viajan sin cifrar en la red local. Con Home Assistant eso incluye el token: usa `https://` si no confías en la red.
+13. **"Escuchar aquí" manda todo lo que suena en la Mac**, incluidas llamadas, a cualquier tablet emparejada que lo pida. Viaja por el canal cifrado, no se guarda y no incluye el micrófono. Se apaga en el panel ("Escuchar en la tablet el sonido de esta computadora").
+
+## Qué sale de la computadora
+
+Nada, salvo lo que se active: Open-Meteo (clima), `i.scdn.co` (portadas de Spotify), el servidor de cada calendario, Twitch (`id.twitch.tv` y `api.twitch.tv`), `discord.com` (solo para el permiso; lo demás es local), Home Assistant, OBS, las direcciones de tus teclas HTTP y el servidor de Ollama.
+
 ## Revisión antes de publicar el código (4 de noviembre de 2026)
 
 Se revisaron el protocolo, el emparejamiento, los dos servidores, el ejecutor, los controladores de Mac y Windows, el instalador de Windows y la interfaz. No se encontraron brechas.
 
-- `npm audit`: 0 vulnerabilidades. Dependencias de ejecución con versión exacta: `ws` 8.22.1, `tweetnacl` 1.0.3 y `qrcode` 1.5.4. `esbuild` solo se usa para compilar.
+- `npm audit`: 0 vulnerabilidades. Dependencias de ejecución con versión exacta: `ws` 8.23.4 (actualizada el 22 de diciembre de 2026 por GHSA-37g9-w4hg-h9qr, saturación), `tweetnacl` 1.0.3, `qrcode` 1.5.4 e `ical.js` 2.2.1. Las integraciones, el MCP y el modo sencillo son posteriores a esta revisión. `esbuild` solo se usa para compilar.
 - No se usa `eval`, `new Function`, `innerHTML`, `exec` con shell ni `shell: true`. Lo que viene de la red (títulos de ventanas, notificaciones, nombres) se muestra siempre como texto.
 - El teclado de la tablet manda el texto "tal cual" (sin variables como `{portapapeles}`) y respeta los mismos permisos y límites que cualquier tecla.
 - Las teclas que abren un sitio solo reutilizan una pestaña de la misma página; la ruta de las pestañas no sale de la computadora (a la tablet solo le llega el dominio).

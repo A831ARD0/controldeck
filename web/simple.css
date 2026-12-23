@@ -1,0 +1,26 @@
+/* Modo sencillo: colores planos, sin sombras, transparencias ni animaciones, para tablets viejas. */
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+html, body { margin: 0; height: 100%; background: #111; color: #fff; font: 600 16px -apple-system, "Segoe UI", Roboto, sans-serif; -webkit-user-select: none; user-select: none; }
+#status { padding: 8px 14px; font-size: 14px; color: #bbb; }
+#grid { padding: 6px 6px 84px; overflow: hidden; }
+.k { float: left; width: 25%; padding: 6px; }
+.k button { display: block; width: 100%; height: 112px; border: 3px solid transparent; border-radius: 12px; padding: 8px; color: #fff; font: inherit; overflow: hidden; }
+.k button:active { opacity: .6; }
+.k .i { display: block; font-size: 28px; line-height: 34px; height: 34px; }
+.k .i img { height: 34px; }
+.k .l { display: block; font-size: 15px; line-height: 18px; max-height: 36px; overflow: hidden; }
+.k .s { display: block; font-size: 13px; font-weight: 400; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.k.on button { border-color: #fff; }
+.k.bad button { background: #c62828 !important; color: #fff !important; }
+.k.ok button { border-color: #4caf50; }
+.k.err button { border-color: #ff5252; }
+#pages { position: fixed; left: 0; right: 0; bottom: 0; background: #222; padding: 8px; white-space: nowrap; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+#pages button, #dialog button { min-height: 48px; padding: 0 18px; margin: 0 4px; border: 0; border-radius: 10px; background: #3a3a3a; color: #fff; font: inherit; }
+#pages button.now, #dialog button.main { background: #fff; color: #111; }
+#pages a { color: #bbb; padding: 0 14px; font-size: 14px; }
+#toast { display: none; position: fixed; left: 10%; right: 10%; bottom: 84px; padding: 14px; border-radius: 10px; background: #c62828; text-align: center; }
+#dialog { display: none; position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: #111; padding: 15% 8% 0; text-align: center; font-size: 20px; }
+#dialog b { display: block; font-size: 52px; letter-spacing: 8px; margin: 20px 0; }
+#dialog input { display: block; width: 100%; font: inherit; padding: 12px; margin: 16px 0; border-radius: 10px; border: 0; }
+@media (max-width: 700px) { .k { width: 33.33%; } }
+@media (max-width: 420px) { .k { width: 50%; } }

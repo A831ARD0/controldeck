@@ -71,9 +71,13 @@ fs.writeFileSync(ent, `<?xml version="1.0" encoding="UTF-8"?>
   <key>com.apple.security.cs.allow-jit</key><true/>
   <key>com.apple.security.cs.allow-unsigned-executable-memory</key><true/>
   <key>com.apple.security.automation.apple-events</key><true/>
+  <key>com.apple.security.device.audio-input</key><true/>
 </dict>
 </plist>
 `);
+// Lo de adentro se firma primero.
+const helper = path.join(app, 'Contents', 'MacOS', 'controldeck-audio');
+if (fs.existsSync(helper)) sh('codesign', ['--force', '--options', 'runtime', '--timestamp', '--entitlements', ent, '--identifier', 'com.controldeck.agent.audio', '--sign', id, helper]);
 sh('codesign', ['--force', '--options', 'runtime', '--timestamp', '--entitlements', ent, '--identifier', 'com.controldeck.agent', '--sign', id, app]);
 sh('codesign', ['--verify', '--deep', '--strict', app]);
 
