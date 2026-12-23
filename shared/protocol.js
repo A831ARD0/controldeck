@@ -112,6 +112,23 @@ export function createProtocol(nacl) {
         recvSeq = inner.s;
         return inner.p;
       },
+      // Lo mismo para datos binarios (el sonido), sin pasarlos por texto: nonce y caja cifrada, con
+      // el número de secuencia en los primeros 8 bytes. Comparten la secuencia con los demás.
+      wrapBytes(bytes) {
+        sendSeq += 1;
+        const plain = new Uint8Array(8 + bytes.length);
+        new DataView(plain.buffer).setFloat64(0, sendSeq, true);
+        plain.set(bytes, 8);
+        const nonce = nacl.randomBytes(24);
+        return concat(nonce, nacl.secretbox(plain, nonce, sendKey));
+      },
+      unwrapBytes(frame) {
+        if (frame.length < 24 + 16 + 8) return null;
+        const plain = nacl.secretbox.open(frame.subarray(24), frame.subarray(0, 24), recvKey);
+        if (!plain || new DataView(plain.buffer, plain.byteOffset, 8).getFloat64(0, true) !== recvSeq + 1) return null;
+        recvSeq += 1;
+        return plain.subarray(8);
+      },
     };
   }
 

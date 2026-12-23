@@ -27,7 +27,7 @@ function loadDevice() {
   return { pub: kp.publicKey, sec: kp.secretKey };
 }
 
-export function createConnections({ onChange, onDeck, onToast, onNotifs = () => {}, onWindows = () => {} }) {
+export function createConnections({ onChange, onDeck, onToast, onNotifs = () => {}, onWindows = () => {}, onMonitor = () => {}, onAudio = () => {} }) {
   const device = loadDevice();
   const homeUrl = `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`;
   let deviceName = load(STORE.name, null) ?? defaultName();
@@ -117,11 +117,14 @@ export function createConnections({ onChange, onDeck, onToast, onNotifs = () => 
         entry.history ??= { cpu: [], ram: [] };
         for (const m of ['cpu', 'ram']) if (typeof p[m] === 'number') { entry.history[m].push(p[m]); if (entry.history[m].length > 60) entry.history[m].shift(); }
       }
+      if (p.k === 'audio') return void onAudio(a.key, p);
+      if (p.k === 'phones' && Array.isArray(p.list)) entry.phones = p.list;
       if (p.k === 'integ' && Array.isArray(p.list)) entry.integ = { list: p.list, data: p.data ?? {} };
       if (p.k === 'deck' && a.home) onDeck(p.deck);
       if (p.k === 'notifs' && Array.isArray(p.items)) onNotifs(a.key, p.items, null, false);
       if (p.k === 'badges' && Array.isArray(p.badges)) onNotifs(a.key, null, p.badges, false);
       if (p.k === 'windows') return void onWindows(a.key, p);
+      if (p.k === 'monitor') return void onMonitor(a.key, p);
     }
     onChange();
   }
@@ -161,6 +164,16 @@ export function createConnections({ onChange, onDeck, onToast, onNotifs = () => 
     const focus = focusAgent();
     const rank = (a) => (a === focus && kind !== 'http' ? 2 : 0) + (a.home ? 1 : 0);
     return ready.filter((a) => kind === 'http' || live.get(a.key).integ?.list.includes(kind)).sort((x, y) => rank(y) - rank(x))[0] ?? null;
+  }
+
+  // Computadora que conecta unos audífonos: la elegida en la tecla o, si es automático, la que los
+  // tiene emparejados (primero donde trabajas y luego la principal).
+  function phonesAgent(id, target) {
+    const macs = agents.filter((a) => live.get(a.key)?.status === 'ready' && a.os === 'mac');
+    if (target && target !== 'focus' && target !== 'all') return macs.find((a) => a.id === target) ?? null;
+    const focus = focusAgent();
+    const rank = (a) => (id && live.get(a.key).phones?.some((p) => p.id === id) ? 4 : 0) + (a === focus ? 2 : 0) + (a.home ? 1 : 0);
+    return macs.sort((x, y) => rank(y) - rank(x))[0] ?? null;
   }
 
   // Se conecta después de devolver el objeto, para que quien lo crea ya lo tenga al recibir eventos.
@@ -334,6 +347,11 @@ export function createConnections({ onChange, onDeck, onToast, onNotifs = () => 
     },
     // Listas para elegir en el editor: dispositivos, escenas, credenciales…
     async integOptions(list, target) {
+      if (list === 'phones') {
+        const mac = phonesAgent(null, target);
+        if (!mac) throw new Error('Conecta una Mac (o elígela arriba, en “Dónde se ejecuta”) para ver sus audífonos');
+        return (await api.ask(mac.key, { k: 'phones.list' })).list;
+      }
       const kind = { sensor: 'ha', scene: 'obs', mute: 'obs' }[list] ?? list;
       const a = integrationAgent(kind, target);
       if (!a) throw new Error(`${NAMES[kind]} no está configurado. Hazlo en el panel de tu computadora, en Integraciones.`);
@@ -346,11 +364,22 @@ export function createConnections({ onChange, onDeck, onToast, onNotifs = () => 
       const stat = (m) => actions.some((x) => x.type === 'stat' && x.metric === m);
       return {
         music: stat('music'),
+        phones: actions.some((x) => x.type === 'headphones'),
         audio: actions.some((x) => x.type === 'volume' || (x.type === 'media' && MUTE_STATE[x.cmd])),
         ha: actions.filter((x) => x.type === 'ha' || (x.type === 'stat' && x.metric === 'ha')).map((x) => x.entity),
         twitch: stat('twitch'), calendar: stat('calendar'),
       };
     },
+
+    // Estado de una tecla que depende de otro servicio: una integración o unos audífonos.
+    dataFor(button) {
+      const a = button.action;
+      if (a.type !== 'headphones') return api.integFor(a.type, button.target);
+      const mac = phonesAgent(a.device, button.target);
+      return (mac && live.get(mac.key).phones?.find((p) => p.id === a.device)) ?? null;
+    },
+    // Computadora cuyo sonido se escucha con una tecla.
+    listenAgent: (target) => (target === 'focus' || target === 'all' ? phonesAgent(null, target) : resolveTargets(target)[0] ?? null),
 
     stateFor(target) {
       const a = resolveTargets(target)[0];
@@ -370,7 +399,7 @@ export function createConnections({ onChange, onDeck, onToast, onNotifs = () => 
       const type = button.action?.type;
       if (type === 'clipboard') return this.transferClipboard(button.action);
       if (type === 'wake') return this.wake(button.action.agent);
-      if (type === 'stat' || type === 'volume' || type === 'touchpad' || type === 'windows') return [];
+      if (type === 'stat' || type === 'volume' || type === 'touchpad' || type === 'windows' || type === 'listen') return [];
       if (type === 'cycle') {
         const i = this.cycleIndex(button);
         const results = await this.run({ ...button, action: button.action.steps[i].action }, { confirm, ask });
@@ -386,6 +415,10 @@ export function createConnections({ onChange, onDeck, onToast, onNotifs = () => 
         const a = integrationAgent(integ, button.target);
         if (!a) throw new Error(`${NAMES[integ]} no está configurado en ninguna computadora conectada. Hazlo en su panel, en Integraciones.`);
         targets = [a];
+      } else if (type === 'headphones') {
+        const mac = phonesAgent(button.action.device, button.target);
+        if (!mac) throw new Error('Los audífonos se conectan a una Mac y no hay ninguna conectada');
+        targets = [mac];
       } else targets = resolveTargets(button.target);
       if (targets.length === 0) throw new Error(button.target === 'focus' || button.target === 'all' ? 'No hay ninguna computadora conectada' : 'La computadora de este botón no está conectada');
       let confirmed = false;
@@ -411,7 +444,7 @@ export function createConnections({ onChange, onDeck, onToast, onNotifs = () => 
       if (type === 'media' && MUTE_STATE[action.cmd] && targets.length > 1) action = { ...action, value: this.mutedFor(button.target, action.cmd) !== true };
       return Promise.all(targets.map(async (a) => {
         try {
-          let r = await live.get(a.key).client.request({ k: 'action.run', action, confirmed }, { timeoutMs: type === 'multi' || integ ? 60_000 : 15_000 });
+          let r = await live.get(a.key).client.request({ k: 'action.run', action, confirmed }, { timeoutMs: type === 'multi' || type === 'headphones' || integ ? 60_000 : 15_000 });
           if (!r.ok && r.needsConfirm && !confirmed) {
             if (await confirm(`${a.name} pide confirmar "${button.label || 'esta acción'}". ¿Continuar?`)) {
               r = await live.get(a.key).client.request({ k: 'action.run', action, confirmed: true });

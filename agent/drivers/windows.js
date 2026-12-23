@@ -4,6 +4,7 @@
 
 import { spawn as nodeSpawn, execFile as nodeExecFile } from 'node:child_process';
 import { createInterface } from 'node:readline';
+import os from 'node:os';
 import path from 'node:path';
 import { assetFile } from '../assets.js';
 import { appFromAumid, parseToast } from '../notifications.js';
@@ -94,6 +95,7 @@ export function createWindowsDriver({ spawn = nodeSpawn, execFile = nodeExecFile
     execFile(cmd, args, { timeout, windowsHide: true }, (err, stdout, stderr) => (err ? reject(new Error(String(stderr || err.message).trim().slice(0, 300))) : resolve(String(stdout))));
   });
 
+  let lastProcs = null;
   let wpn;
   async function openWpn() {
     if (wpn !== undefined) return wpn;
@@ -117,6 +119,14 @@ export function createWindowsDriver({ spawn = nodeSpawn, execFile = nodeExecFile
       return call({ op: 'combo', mods: [], key: VK[cmd], extended: true });
     },
     audio: () => call({ op: 'audio' }),
+    diskRoot: `${process.env.SystemDrive || 'C:'}\\`,
+    async system() {
+      const r = await call({ op: 'system' });
+      const now = { at: Date.now(), procs: new Map((r?.procs ?? []).map((line) => { const [pid, cpu, mem, ...name] = String(line).split('|'); return [pid, { cpu: Number(cpu), mem: Number(mem), name: name.join('|') }]; })) };
+      const procs = procUsage(lastProcs, now, os.cpus().length);
+      lastProcs = now;
+      return { net: r?.net ? { rx: Number(r.net.rx), tx: Number(r.net.tx) } : null, gpu: null, procs };
+    },
     battery: async () => (await call({ op: 'battery' })) ?? null,
     // Los movimientos no esperan respuesta: el ayudante procesa en orden y los errores se ignoran.
     pointer(ev) { call(pointerRequest(ev)).catch(() => {}); },
@@ -149,4 +159,15 @@ export function createWindowsDriver({ spawn = nodeSpawn, execFile = nodeExecFile
     writeClipboard: (text) => call({ op: 'setclipboard', text }),
     close() { if (proc) { proc.stdin.end(); proc.kill(); proc = null; } },
   };
+}
+
+// Uso de procesador por proceso entre dos lecturas (cpu: milisegundos acumulados), como porcentaje
+// de toda la computadora. La primera lectura no tiene con qué compararse y sale en cero.
+export function procUsage(prev, next, cores) {
+  const ms = prev ? next.at - prev.at : 0;
+  return [...next.procs].map(([pid, p]) => {
+    const before = prev?.procs.get(pid);
+    const used = before && before.name === p.name && ms > 0 ? Math.max(0, p.cpu - before.cpu) : 0;
+    return { name: p.name, cpu: ms > 0 ? Math.min(100, (100 * used) / (ms * cores)) : 0, mem: p.mem };
+  });
 }

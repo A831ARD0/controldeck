@@ -24,31 +24,37 @@ export function weatherLook(code, day = true) {
 
 export const formatTime = (s) => (Number.isFinite(s) && s >= 0 ? `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}` : '');
 
+// Gráfica de línea con relleno. Crece desde la derecha hasta llenarse (60 lecturas de 0 a 100).
+export function createSpark({ second = false } = {}) {
+  const el = document.createElementNS(NS, 'svg');
+  el.setAttribute('class', 'w-spark');
+  el.setAttribute('viewBox', '0 0 100 40');
+  el.setAttribute('preserveAspectRatio', 'none');
+  el.setAttribute('aria-hidden', 'true');
+  const path = (cls) => { const p = document.createElementNS(NS, 'path'); p.setAttribute('class', cls); el.append(p); return p; };
+  const area = path('area');
+  const line = path('line');
+  const line2 = second ? path('line second') : null;
+  const step = 100 / 59;
+  const trace = (pts, x) => pts.map((v, i) => `${i ? 'L' : 'M'}${x(i)} ${(38 - Math.min(100, Math.max(0, v)) * 0.36).toFixed(2)}`).join('');
+  return {
+    el,
+    draw(pts = [], pts2 = []) {
+      const x = (list) => (i) => (100 - (list.length - 1 - i) * step).toFixed(2);
+      const d = pts.length < 2 ? '' : trace(pts, x(pts));
+      line.setAttribute('d', d);
+      area.setAttribute('d', d && `${d}L100 40L${x(pts)(0)} 40Z`);
+      line2?.setAttribute('d', pts2.length < 2 ? '' : trace(pts2, x(pts2)));
+    },
+  };
+}
+
 function graph(button) {
   const value = h('span', { class: 'w-value' }, '—');
-  const svg = document.createElementNS(NS, 'svg');
-  svg.setAttribute('class', 'w-spark');
-  svg.setAttribute('viewBox', '0 0 100 40');
-  svg.setAttribute('preserveAspectRatio', 'none');
-  svg.setAttribute('aria-hidden', 'true');
-  const area = document.createElementNS(NS, 'path');
-  area.setAttribute('class', 'area');
-  const line = document.createElementNS(NS, 'path');
-  line.setAttribute('class', 'line');
-  svg.append(area, line);
+  const spark = createSpark();
   return {
-    el: h('span', { class: 'widget w-graph' }, h('span', { class: 'w-head' }, h('span', { class: 'w-title' }, button.label), value), svg),
-    update({ text, series }) {
-      setText(value, text);
-      const pts = series ?? [];
-      if (pts.length < 2) { line.setAttribute('d', ''); area.setAttribute('d', ''); return; }
-      // La gráfica crece desde la derecha hasta llenarse (60 lecturas, unos 5 minutos).
-      const step = 100 / 59;
-      const x = (i) => (100 - (pts.length - 1 - i) * step).toFixed(2);
-      const d = pts.map((v, i) => `${i ? 'L' : 'M'}${x(i)} ${(38 - Math.min(100, Math.max(0, v)) * 0.36).toFixed(2)}`).join('');
-      line.setAttribute('d', d);
-      area.setAttribute('d', `${d}L100 40L${x(0)} 40Z`);
-    },
+    el: h('span', { class: 'widget w-graph' }, h('span', { class: 'w-head' }, h('span', { class: 'w-title' }, button.label), value), spark.el),
+    update({ text, series }) { setText(value, text); spark.draw(series ?? []); },
   };
 }
 

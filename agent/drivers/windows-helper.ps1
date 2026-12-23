@@ -329,6 +329,52 @@ public static class CDAudio {
 $CDAudioReady = $true
 } catch { }
 
+# Monitoreo: bytes de red y uso de cada proceso. Va aparte para que, si falla, lo demás siga.
+$CDSystemReady = $false
+try {
+Add-Type -TypeDefinition @"
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Net.NetworkInformation;
+
+public static class CDSystem {
+  static readonly HashSet<int> Closed = new HashSet<int>();
+
+  // Solo las redes con salida (con puerta de enlace): así no se cuentan dos veces los adaptadores virtuales.
+  public static long[] Net() {
+    long rx = 0, tx = 0; bool found = false;
+    foreach (var n in NetworkInterface.GetAllNetworkInterfaces()) {
+      try {
+        if (n.OperationalStatus != OperationalStatus.Up || n.NetworkInterfaceType == NetworkInterfaceType.Loopback) continue;
+        if (n.GetIPProperties().GatewayAddresses.Count == 0) continue;
+        var s = n.GetIPStatistics(); rx += s.BytesReceived; tx += s.BytesSent; found = true;
+      } catch { }
+    }
+    return found ? new long[] { rx, tx } : null;
+  }
+
+  // "pid|milisegundos de procesador|memoria|nombre"
+  public static string[] Procs() {
+    var list = new List<string>();
+    foreach (var p in Process.GetProcesses()) {
+      using (p) {
+        try {
+          if (p.Id == 0) continue;
+          double ms = 0;
+          // Windows no deja leer los procesos protegidos; se recuerda para no volver a intentarlo.
+          if (!Closed.Contains(p.Id)) { try { ms = p.TotalProcessorTime.TotalMilliseconds; } catch { Closed.Add(p.Id); } }
+          list.Add(p.Id + "|" + ((long)ms) + "|" + p.WorkingSet64 + "|" + p.ProcessName);
+        } catch { }
+      }
+    }
+    return list.ToArray();
+  }
+}
+"@
+$CDSystemReady = $true
+} catch { }
+
 Add-Type -AssemblyName System.Windows.Forms
 [void][CDWin]::SetProcessDPIAware()
 
@@ -363,6 +409,7 @@ while ($true) {
         [CDAudio]::SetMute($mic, $on)
       }
       'battery'    { $p = [System.Windows.Forms.SystemInformation]::PowerStatus; if ($p.BatteryChargeStatus -band 128) { $res.result = $null } else { $res.result = @{ percent = [int]([math]::Round($p.BatteryLifePercent * 100)); charging = ($p.PowerLineStatus -eq 'Online') } } }
+      'system'     { if ($CDSystemReady) { $n = [CDSystem]::Net(); $net = if ($n) { @{ rx = $n[0]; tx = $n[1] } } else { $null }; $res.result = @{ net = $net; procs = @([CDSystem]::Procs()) } } }
       'lock'       { [void][CDInput]::LockWorkStation() }
       'sleep'      { [void][System.Windows.Forms.Application]::SetSuspendState('Suspend', $false, $false) }
       'clipboard'  { $res.result = [System.Windows.Forms.Clipboard]::GetText() }

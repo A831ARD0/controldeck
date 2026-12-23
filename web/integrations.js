@@ -15,12 +15,13 @@ export function integrationOf(a) {
 export function hasState(a) {
   if (a?.type === 'ha') return !HA_ONE_SHOT.includes(haDomain(a.entity));
   if (a?.type === 'obs') return a.op !== 'replay';
-  return a?.type === 'discord';
+  return a?.type === 'discord' || a?.type === 'headphones';
 }
 
 // Estado de una tecla: { on, bad, text }. on es null cuando no se sabe; bad lo pinta de rojo.
 export function keyState(a, data) {
   const off = (text = 'Sin conexión') => ({ on: null, bad: false, text });
+  if (a.type === 'headphones') return data ? { on: data.connected, bad: false, text: data.connected ? 'En la Mac' : 'Toca para conectar' } : off('…');
   if (!data) return off();
   if (a.type === 'ha') {
     const s = data[a.entity];

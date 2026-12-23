@@ -19,6 +19,9 @@ import { createMcp } from './mcp.js';
 import { createAssistant } from './ai.js';
 import { createPairingManager } from './pairing.js';
 import { createActivityMonitor, createHub } from './activity.js';
+import { createMonitor } from './monitor.js';
+import { createHeadphones } from './headphones.js';
+import { createListen } from './listen.js';
 import { createNotifier } from './notifications.js';
 import { createWindowsWatcher } from './windows-watch.js';
 import { createDiscovery } from './discovery.js';
@@ -54,8 +57,11 @@ export async function startAgent({
   const activity = createActivityMonitor({ driver, hub, onApp: (app) => automations.onApp(app) });
   const notifier = createNotifier({ driver, hub, store });
   const windowsWatch = createWindowsWatcher({ executor: { windowsSnapshot: () => executor.windowsSnapshot() } });
+  const monitor = createMonitor({ driver });
   const integrations = createIntegrations({ store, hub, options: integrationOptions, ...(integrationsFetch ? { fetchImpl: integrationsFetch } : {}) });
-  const executor = createExecutor({ driver, store, integrations, onMedia: () => { activity.refreshAudio(); activity.refreshMusic(); }, ...(sendWol ? { sendWol } : {}) });
+  const headphones = createHeadphones({ driver, hub, store });
+  const listening = createListen({ driver, store });
+  const executor = createExecutor({ driver, store, integrations, headphones, onMedia: () => { activity.refreshAudio(); activity.refreshMusic(); }, ...(sendWol ? { sendWol } : {}) });
   const automations = createAutomations({ store, executor, onNeedActivity: (v) => activity.needForAutomations(v) });
   const assistant = createAssistant({ store, ...(aiFetch ? { fetchImpl: aiFetch } : {}) });
   const pairing = createPairingManager({ attemptsPerIp: pairingAttemptsPerIp });
@@ -69,7 +75,7 @@ export async function startAgent({
   const PAIRING_WINDOW_MS = 90_000;
   const weather = createWeather(weatherFetch ? { fetchImpl: weatherFetch } : {});
   const artwork = createArtwork({ driver, current: () => activity.track() });
-  const ctx = { integrations, weather, artwork, proto, store, executor, pairing, hub, activity, discovery, automations, assistant, notifier, windowsWatch, os: osName, pairingOpen: () => Date.now() - adminSeenAt < PAIRING_WINDOW_MS };
+  const ctx = { integrations, weather, artwork, proto, store, executor, pairing, hub, activity, discovery, automations, assistant, notifier, windowsWatch, monitor, headphones, listen: listening, os: osName, pairingOpen: () => Date.now() - adminSeenAt < PAIRING_WINDOW_MS };
 
   const mcp = createMcp({ store, executor, hub, activity, integrations, os: osName });
   integrations.start();
@@ -161,6 +167,7 @@ export async function startAgent({
   function savePolicy(next) {
     const saved = store.savePolicy(next);
     integrations.policyChanged();
+    listening.policyChanged();
     return saved;
   }
 
@@ -256,6 +263,9 @@ export async function startAgent({
       activity.close();
       notifier.close();
       windowsWatch.close();
+      monitor.close();
+      headphones.close();
+      listening.close();
       pairing.close();
       discovery.close();
       for (const ws of wss.clients) ws.terminate();

@@ -65,6 +65,8 @@ export const PRESET_CATEGORIES = [
       { label: 'Subir volumen', icon: '🔊', action: { type: 'media', cmd: 'volup' } },
       { label: 'Silencio', icon: '🔇', action: { type: 'media', cmd: 'mute' } },
       { label: 'Micrófono', icon: '🎙️', action: { type: 'media', cmd: 'micmute' } },
+      { label: 'Audífonos a la Mac', icon: 'i:phones', setup: true, action: { type: 'headphones' } },
+      { label: 'Escuchar aquí', icon: 'i:volume', action: { type: 'listen' } },
     ],
   },
   {

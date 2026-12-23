@@ -11,6 +11,7 @@ const TYPES = [
   ['power', 'Energía'], ['script', 'Script'], ['multi', 'Secuencia'],
   ['clipboard', 'Pasar lo copiado'], ['wake', 'Encender otra'],
   ['cycle', 'Varios estados'], ['stat', 'Dato en vivo'], ['volume', 'Deslizador de volumen'], ['touchpad', 'Touchpad'],
+  ['headphones', 'Audífonos a la Mac'], ['listen', 'Escuchar aquí'],
   ['window', 'Acomodar ventana'], ['windows', 'Lista de ventanas'],
   ['http', 'HTTP y webhooks'], ['ha', 'Home Assistant'], ['obs', 'OBS'], ['twitch', 'Twitch'], ['discord', 'Discord'],
 ];
@@ -428,6 +429,36 @@ export function openButtonEditor({ button, isNew, agents, osFor, findPlace, opti
         const seg = segmented(WINDOW_OPS.map((o) => [o, WINDOW_OP_NAMES[o]]), WINDOW_OPS.includes(a.op) ? a.op : 'left', onAny);
         readAction = () => ({ type: 'window', op: seg.value });
         actionBox.replaceChildren(field('Qué hacer con la ventana activa', seg.element, 'Se aplica a la ventana que esté al frente en la computadora.'));
+        break;
+      }
+      case 'headphones': {
+        let picked = a.device ? { id: a.device, name: a.name } : null;
+        const box = h('div');
+        const note = h('p', { class: 'hint' });
+        const show = (list) => {
+          const all = picked && !list.some((p) => p.id === picked.id) ? [picked, ...list] : list;
+          note.textContent = all.length ? 'Tócala para conectarlos a la Mac, con su sonido y su micrófono; tócala otra vez para soltarlos y usarlos en tu iPhone o iPad.' : 'No hay audífonos emparejados con esa Mac. Emparéjalos una vez en Configuración del Sistema → Bluetooth y revisa que ControlDeck tenga permiso de Bluetooth.';
+          box.replaceChildren(segmented(all.map((p) => [p.id, p.name]), picked?.id, (id) => { picked = all.find((p) => p.id === id); onAny(); }).element);
+        };
+        const load = async () => {
+          note.textContent = 'Buscando los audífonos de la Mac…';
+          try { show(await loadOptions('phones')); } catch (e) { show([]); note.textContent = e.message; }
+        };
+        readAction = () => ({ type: 'headphones', device: picked?.id, name: picked?.name });
+        actionBox.replaceChildren(field('Audífonos', box), note, h('button', { type: 'button', class: 'btn small', onclick: load }, icon('repeat', { size: 16 }), 'Buscar otra vez'));
+        load();
+        break;
+      }
+      case 'listen': {
+        const background = h('input', { type: 'checkbox', class: 'switch', checked: a.background === true });
+        const low = h('input', { type: 'checkbox', class: 'switch', checked: a.low === true });
+        for (const x of [background, low]) x.addEventListener('change', onAny);
+        readAction = () => ({ type: 'listen', ...(background.checked ? { background: true } : {}), ...(low.checked ? { low: true } : {}) });
+        actionBox.replaceChildren(
+          h('p', { class: 'hint' }, 'Al tocarla, el sonido de la Mac sale por esta tablet o teléfono, o por los audífonos que tenga conectados, y la Mac se queda en silencio. Va bien para música; en videos y llamadas se nota el retraso.'),
+          h('label', { class: 'check-row' }, background, 'Intentar seguir con la pantalla bloqueada'),
+          h('label', { class: 'check-row' }, low, 'Menos retraso (puede cortarse más)'),
+          h('p', { class: 'hint' }, 'Con "Menos retraso", en iPhone y iPad no suena si el modo silencio está activado. Si cambias estas opciones mientras escuchas, apaga la tecla y vuelve a tocarla.'));
         break;
       }
       case 'windows':

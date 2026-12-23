@@ -138,6 +138,23 @@
           if (!inner || !Number.isSafeInteger(inner.s) || inner.s !== recvSeq + 1) return null;
           recvSeq = inner.s;
           return inner.p;
+        },
+        // Lo mismo para datos binarios (el sonido), sin pasarlos por texto: nonce y caja cifrada, con
+        // el número de secuencia en los primeros 8 bytes. Comparten la secuencia con los demás.
+        wrapBytes(bytes) {
+          sendSeq += 1;
+          const plain = new Uint8Array(8 + bytes.length);
+          new DataView(plain.buffer).setFloat64(0, sendSeq, true);
+          plain.set(bytes, 8);
+          const nonce = nacl.randomBytes(24);
+          return concat(nonce, nacl.secretbox(plain, nonce, sendKey));
+        },
+        unwrapBytes(frame) {
+          if (frame.length < 24 + 16 + 8) return null;
+          const plain = nacl.secretbox.open(frame.subarray(24), frame.subarray(0, 24), recvKey);
+          if (!plain || new DataView(plain.buffer, plain.byteOffset, 8).getFloat64(0, true) !== recvSeq + 1) return null;
+          recvSeq += 1;
+          return plain.subarray(8);
         }
       };
     }
@@ -306,7 +323,12 @@
         channel = null;
         emit({ type: "status", status: "connecting" });
         ws = new WebSocketImpl(url);
+        ws.binaryType = "arraybuffer";
         ws.onmessage = (ev) => {
+          if (ev.data instanceof ArrayBuffer) {
+            const bytes = authed && (channel == null ? void 0 : channel.unwrapBytes(new Uint8Array(ev.data)));
+            return bytes ? emit({ type: "message", payload: { k: "audio", bytes } }) : fail("tampered", "Mensaje alterado o repetido; conexión cerrada por seguridad");
+          }
           let msg;
           try {
             msg = JSON.parse(typeof ev.data === "string" ? ev.data : String(ev.data));
@@ -422,11 +444,12 @@
   function hasState(a) {
     if ((a == null ? void 0 : a.type) === "ha") return !HA_ONE_SHOT.includes(haDomain(a.entity));
     if ((a == null ? void 0 : a.type) === "obs") return a.op !== "replay";
-    return (a == null ? void 0 : a.type) === "discord";
+    return (a == null ? void 0 : a.type) === "discord" || (a == null ? void 0 : a.type) === "headphones";
   }
   function keyState(a, data) {
     var _a;
     const off = (text = "Sin conexión") => ({ on: null, bad: false, text });
+    if (a.type === "headphones") return data ? { on: data.connected, bad: false, text: data.connected ? "En la Mac" : "Toca para conectar" } : off("…");
     if (!data) return off();
     if (a.type === "ha") {
       const s = data[a.entity];
@@ -516,6 +539,8 @@
   }
   function createConnections({ onChange, onDeck, onToast, onNotifs = () => {
   }, onWindows = () => {
+  }, onMonitor = () => {
+  }, onAudio = () => {
   } }) {
     var _a;
     const device = loadDevice();
@@ -627,11 +652,14 @@
             if (entry.history[m].length > 60) entry.history[m].shift();
           }
         }
+        if (p.k === "audio") return void onAudio(a.key, p);
+        if (p.k === "phones" && Array.isArray(p.list)) entry.phones = p.list;
         if (p.k === "integ" && Array.isArray(p.list)) entry.integ = { list: p.list, data: (_f = p.data) != null ? _f : {} };
         if (p.k === "deck" && a.home) onDeck(p.deck);
         if (p.k === "notifs" && Array.isArray(p.items)) onNotifs(a.key, p.items, null, false);
         if (p.k === "badges" && Array.isArray(p.badges)) onNotifs(a.key, null, p.badges, false);
         if (p.k === "windows") return void onWindows(a.key, p);
+        if (p.k === "monitor") return void onMonitor(a.key, p);
       }
       onChange();
     }
@@ -683,6 +711,20 @@
         var _a3;
         return kind === "http" || ((_a3 = live.get(a.key).integ) == null ? void 0 : _a3.list.includes(kind));
       }).sort((x, y) => rank(y) - rank(x))[0]) != null ? _b2 : null;
+    }
+    function phonesAgent(id, target) {
+      var _a2, _b2;
+      const macs = agents.filter((a) => {
+        var _a3;
+        return ((_a3 = live.get(a.key)) == null ? void 0 : _a3.status) === "ready" && a.os === "mac";
+      });
+      if (target && target !== "focus" && target !== "all") return (_a2 = macs.find((a) => a.id === target)) != null ? _a2 : null;
+      const focus = focusAgent();
+      const rank = (a) => {
+        var _a3;
+        return (id && ((_a3 = live.get(a.key).phones) == null ? void 0 : _a3.some((p) => p.id === id)) ? 4 : 0) + (a === focus ? 2 : 0) + (a.home ? 1 : 0);
+      };
+      return (_b2 = macs.sort((x, y) => rank(y) - rank(x))[0]) != null ? _b2 : null;
     }
     queueMicrotask(() => {
       for (const a of agents) connect(a);
@@ -926,6 +968,11 @@
       integOptions(list, target) {
         return __async(this, null, function* () {
           var _a2;
+          if (list === "phones") {
+            const mac = phonesAgent(null, target);
+            if (!mac) throw new Error("Conecta una Mac (o elígela arriba, en “Dónde se ejecuta”) para ver sus audífonos");
+            return (yield api.ask(mac.key, { k: "phones.list" })).list;
+          }
           const kind = (_a2 = { sensor: "ha", scene: "obs", mute: "obs" }[list]) != null ? _a2 : list;
           const a = integrationAgent(kind, target);
           if (!a) throw new Error(`${NAMES[kind]} no está configurado. Hazlo en el panel de tu computadora, en Integraciones.`);
@@ -938,11 +985,25 @@
         const stat = (m) => actions.some((x) => x.type === "stat" && x.metric === m);
         return {
           music: stat("music"),
+          phones: actions.some((x) => x.type === "headphones"),
           audio: actions.some((x) => x.type === "volume" || x.type === "media" && MUTE_STATE[x.cmd]),
           ha: actions.filter((x) => x.type === "ha" || x.type === "stat" && x.metric === "ha").map((x) => x.entity),
           twitch: stat("twitch"),
           calendar: stat("calendar")
         };
+      },
+      // Estado de una tecla que depende de otro servicio: una integración o unos audífonos.
+      dataFor(button) {
+        var _a2, _b2;
+        const a = button.action;
+        if (a.type !== "headphones") return api.integFor(a.type, button.target);
+        const mac = phonesAgent(a.device, button.target);
+        return (_b2 = mac && ((_a2 = live.get(mac.key).phones) == null ? void 0 : _a2.find((p) => p.id === a.device))) != null ? _b2 : null;
+      },
+      // Computadora cuyo sonido se escucha con una tecla.
+      listenAgent: (target) => {
+        var _a2;
+        return target === "focus" || target === "all" ? phonesAgent(null, target) : (_a2 = resolveTargets(target)[0]) != null ? _a2 : null;
       },
       stateFor(target) {
         var _a2, _b2;
@@ -968,7 +1029,7 @@
           const type = (_a2 = button.action) == null ? void 0 : _a2.type;
           if (type === "clipboard") return this.transferClipboard(button.action);
           if (type === "wake") return this.wake(button.action.agent);
-          if (type === "stat" || type === "volume" || type === "touchpad" || type === "windows") return [];
+          if (type === "stat" || type === "volume" || type === "touchpad" || type === "windows" || type === "listen") return [];
           if (type === "cycle") {
             const i = this.cycleIndex(button);
             const results = yield this.run(__spreadProps(__spreadValues({}, button), { action: button.action.steps[i].action }), { confirm, ask });
@@ -984,6 +1045,10 @@
             const a = integrationAgent(integ, button.target);
             if (!a) throw new Error(`${NAMES[integ]} no está configurado en ninguna computadora conectada. Hazlo en su panel, en Integraciones.`);
             targets = [a];
+          } else if (type === "headphones") {
+            const mac = phonesAgent(button.action.device, button.target);
+            if (!mac) throw new Error("Los audífonos se conectan a una Mac y no hay ninguna conectada");
+            targets = [mac];
           } else targets = resolveTargets(button.target);
           if (targets.length === 0) throw new Error(button.target === "focus" || button.target === "all" ? "No hay ninguna computadora conectada" : "La computadora de este botón no está conectada");
           let confirmed = false;
@@ -1009,7 +1074,7 @@
           if (type === "media" && MUTE_STATE[action.cmd] && targets.length > 1) action = __spreadProps(__spreadValues({}, action), { value: this.mutedFor(button.target, action.cmd) !== true });
           return Promise.all(targets.map((a) => __async(this, null, function* () {
             try {
-              let r = yield live.get(a.key).client.request({ k: "action.run", action, confirmed }, { timeoutMs: type === "multi" || integ ? 6e4 : 15e3 });
+              let r = yield live.get(a.key).client.request({ k: "action.run", action, confirmed }, { timeoutMs: type === "multi" || type === "headphones" || integ ? 6e4 : 15e3 });
               if (!r.ok && r.needsConfirm && !confirmed) {
                 if (yield confirm(`${a.name} pide confirmar "${button.label || "esta acción"}". ¿Continuar?`)) {
                   r = yield live.get(a.key).client.request({ k: "action.run", action, confirmed: true });
@@ -1029,7 +1094,7 @@
   // web-simple/main.js
   var $ = (id) => document.getElementById(id);
   var LINE = { mic: "🎙️", camera: "📹", volume: "🔊", voloff: "🔇", phones: "🎧", music: "🎵", play: "▶️", pause: "⏸️", prev: "⏮️", next: "⏭️", live: "📡", film: "🎬", record: "⏺️", image: "🖼️", moon: "🌙", sun: "☀️", power: "⏻", lock: "🔒", bolt: "⚡", bell: "🔔", globe: "🌐", mail: "📧", chat: "💬", date: "📅", clock: "🕒", home: "🏠", folder: "📁", search: "🔎", edit: "✏️", check: "✅", close: "✖️", plus: "➕", trash: "🗑️", repeat: "🔁", star: "⭐", code: "💻", layers: "🗂️", laptop: "💻", grid: "🔲" };
-  var UNSUPPORTED = { touchpad: 1, windows: 1 };
+  var UNSUPPORTED = { touchpad: 1, windows: 1, listen: 1 };
   var deck = null;
   var pageId = null;
   var cells = [];
@@ -1098,7 +1163,7 @@
       return [m, true, m === null ? "" : m ? "Silenciado" : "Activo"];
     }
     if (hasState(a)) {
-      const s2 = keyState(a, conns.integFor(a.type, b.target));
+      const s2 = keyState(a, conns.dataFor(b));
       return [s2.on, s2.bad, s2.text];
     }
     if (a.type === "cycle") {

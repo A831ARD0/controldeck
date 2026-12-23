@@ -8,7 +8,7 @@ import { sendWol as defaultSendWol } from './wol.js';
 
 const TYPE_NAMES = { hotkey: 'atajos', text: 'texto', open: 'abrir', media: 'multimedia', power: 'energía', script: 'scripts', clipboard: 'portapapeles', wake: 'encender otras computadoras', mouse: 'mouse', window: 'ventanas', http: 'peticiones HTTP', integrations: 'integraciones' };
 // Permiso del panel que cubre cada tipo de acción.
-const policyKey = (t) => (t !== 'http' && INTEGRATIONS.includes(t) ? 'integrations' : t);
+const policyKey = (t) => (t === 'headphones' ? 'media' : t !== 'http' && INTEGRATIONS.includes(t) ? 'integrations' : t);
 const CLIPBOARD_MAX = 1024 * 1024;
 const SCRIPT_EXT = { mac: ['.sh', '.command', '.applescript', '.scpt'], win: ['.ps1', '.bat', '.cmd'] };
 
@@ -21,6 +21,7 @@ export function describeAction(a) {
     case 'power': return `Energía: ${a.cmd}`;
     case 'script': return `Script ${a.name}`;
     case 'multi': return `Secuencia de ${a.steps.length} pasos`;
+    case 'headphones': return `Audífonos: ${a.name}`;
     case 'delay': return `Pausa ${a.ms} ms`;
     case 'clipboard': return 'Pasar lo copiado';
     case 'wake': return 'Encender computadora';
@@ -62,7 +63,7 @@ function createRateLimiter({ perSecond = 20, burst = 40 } = {}) {
   };
 }
 
-export function createExecutor({ driver, store, logSize = 200, sendWol = defaultSendWol, onMedia = () => {}, integrations = null }) {
+export function createExecutor({ driver, store, logSize = 200, sendWol = defaultSendWol, onMedia = () => {}, integrations = null, headphones = null }) {
   const log = [];
   const allow = createRateLimiter();
   // El touchpad manda muchos movimientos por segundo; tiene su propio límite.
@@ -136,6 +137,9 @@ export function createExecutor({ driver, store, logSize = 200, sendWol = default
         return driver.media(a.cmd, a.value);
       case 'power':
         return driver.power(a.cmd);
+      case 'headphones':
+        if (!headphones) throw new ActionError('Esta computadora no puede conectar audífonos');
+        return headphones.toggle(a.device);
       case 'script':
         return driver.runScript(resolveScript(store.scriptsDir, a.name, driver.os));
       case 'delay':
@@ -264,8 +268,8 @@ export function createExecutor({ driver, store, logSize = 200, sendWol = default
         }
         const unanswered = (x) => (x.steps ?? []).some((s) => s.type === 'ask' && (s.kind === 'text' ? typeof s.answer !== 'string' : s.answer !== true));
         if (a.type === 'multi' && unanswered(a)) throw new ActionError('Esta secuencia hace una pregunta: ejecútala desde la tablet');
-        if (INTEGRATIONS.includes(a.type)) {
-          // Un servicio lento no debe detener el teclado ni el mouse: va fuera de la fila.
+        if (INTEGRATIONS.includes(a.type) || a.type === 'headphones') {
+          // Un servicio lento, o unos audífonos que tardan en conectar, no debe detener el teclado ni el mouse: va fuera de la fila.
           await runOne(a);
         } else {
           const job = queue.then(() => runOne(a));
@@ -274,7 +278,7 @@ export function createExecutor({ driver, store, logSize = 200, sendWol = default
         }
         entry.ok = true;
         record(entry);
-        if (actionTypes(a).includes('media')) onMedia();
+        if (actionTypes(a).some((t) => t === 'media' || t === 'headphones')) onMedia();
         return { ok: true };
       } catch (err) {
         entry.error = err instanceof ActionError ? err.message : String(err.message ?? err).slice(0, 300);

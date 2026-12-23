@@ -93,7 +93,7 @@ test('todas las plantillas son botones válidos', async () => {
   let n = 0;
   for (const c of PRESET_CATEGORIES) for (const i of c.items) {
     // Las que piden un dato (ciudad, escena, dispositivo…) pasan por el editor antes de guardarse.
-    const action = i.setup ? { ...i.action, place: { name: 'Oaxaca', lat: 17, lon: -96 }, name: 'x', text: 'x', entity: 'light.x', url: 'https://x.com' } : i.action;
+    const action = i.setup ? { ...i.action, place: { name: 'Oaxaca', lat: 17, lon: -96 }, name: 'x', text: 'x', entity: 'light.x', url: 'https://x.com', device: 'aa-bb-cc-00-11-22' } : i.action;
     const b = validateButton({ id: 'x', label: i.label, icon: i.icon, color: c.color, size: i.size, target: i.target ?? 'focus', action });
     assert.equal(b.size, i.size);
     n++;

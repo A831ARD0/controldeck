@@ -241,6 +241,38 @@ También hay teclas listas en **+ Agregar → Ventanas** ("A la izquierda", "Max
 
 En Mac necesita el permiso de Accesibilidad. Para las pestañas, la primera vez macOS pregunta si ControlDeck puede controlar cada navegador. Hay que aceptar en la Mac; mientras no se acepta, las ventanas salen sin pestañas. Con la pantalla bloqueada la lista sale vacía. Las ventanas de otros escritorios (Spaces) pueden no aparecer.
 
+## Monitoreo
+
+La pestaña **Monitoreo**, junto a Ventanas, es un tablero para dejar a la vista: la canción que suena con sus controles, la hora, el clima, el volumen deslizable y cómo va la computadora.
+
+- **Procesador** (total y por núcleo), **memoria**, **gráficos**, **red** (bajada y subida), **disco** y **batería**, con gráfica de los últimos 2 minutos donde aplica.
+- **Apps que más usan** el procesador, con su memoria. El porcentaje es de toda la computadora, no de un núcleo.
+- Con varias computadoras, arriba eliges cuál ver.
+
+Las lecturas llegan cada 2 segundos y solo mientras la pestaña está a la vista; al salir, la computadora deja de leerlas. La tarjeta de gráficos solo aparece en Mac, la de batería en equipos que la tienen, y no se muestra la temperatura.
+
+## Audífonos y sonido
+
+Dos teclas para el sonido de la Mac, en **+ Agregar → Multimedia**:
+
+**Audífonos a la Mac** conecta por Bluetooth los audífonos que elijas y pasa ahí el sonido y el micrófono de la Mac. Al tocarla otra vez los suelta, para usarlos en el iPhone o el iPad. La tecla muestra si están en la Mac.
+
+- Antes tienen que estar emparejados con esa Mac (Configuración del Sistema → Bluetooth), fuera del estuche y cerca.
+- La primera vez macOS pregunta si ControlDeck puede usar Bluetooth.
+- Al soltarlos, según el modelo, se reconectan solos al otro aparato o hay que elegirlos ahí.
+- Tenerlos en los dos aparatos a la vez depende de que los audífonos admitan dos conexiones.
+- Mientras una app usa el micrófono de unos audífonos Bluetooth, el sonido baja de calidad. Es normal en todos.
+
+**Escuchar aquí** manda el sonido de la Mac a la tablet o al teléfono, y de ahí a los audífonos que tenga conectados. La Mac se queda en silencio mientras tanto. Se apaga con la misma tecla o con el botón de audífonos de arriba.
+
+- Sirve para música. Llega con cerca de medio segundo de retraso, así que en videos y llamadas se nota; la tecla muestra cuánto es. Si la red va lenta, el sonido se comprime solo para no atrasarse más. No manda el micrófono.
+- La tecla tiene dos opciones al editarla: **Intentar seguir con la pantalla bloqueada** y **Menos retraso (puede cortarse más)**. Con la segunda, en iPhone y iPad no suena si el modo silencio está activado.
+- Sin la primera opción, deja ControlDeck a la vista: al bloquear la pantalla o cambiar de app, el sonido se puede cortar.
+- Necesita macOS 14.4 o posterior y la app instalada (no funciona con `npm start`). La primera vez macOS pide permiso para grabar el audio del sistema; si no se da, llega en silencio.
+- Se apaga en el panel con el permiso "Escuchar en la tablet el sonido de esta computadora".
+
+Por ahora las dos son solo para Mac.
+
 ## Notificaciones
 
 La campana de arriba muestra las notificaciones que llegan a tus computadoras mientras la tablet está conectada:

@@ -27,6 +27,8 @@ export const LAN_ROUTES = {
   '/simple.bundle.js': 'web/simple.bundle.js',
   '/touchpad.js': 'web/touchpad.js',
   '/windows.js': 'web/windows.js',
+  '/monitor.js': 'web/monitor.js',
+  '/listen.js': 'web/listen.js',
   '/awake.js': 'web/awake.js',
   '/notifs.js': 'web/notifs.js',
   '/sw.js': 'web/sw.js',
@@ -37,6 +39,7 @@ export const LAN_ROUTES = {
   '/shared/protocol.js': 'shared/protocol.js',
   '/shared/actions.js': 'shared/actions.js',
   '/shared/client.js': 'shared/client.js',
+  '/shared/sound.js': 'shared/sound.js',
   '/shared/project.js': 'shared/project.js',
   '/vendor/nacl.js': 'node_modules/tweetnacl/nacl-fast.min.js',
 };

@@ -47,6 +47,7 @@ Una tablet emparejada puede escribir y usar atajos como si fuera el teclado de l
 10. **Las claves de integraciones no están cifradas en disco** (igual que el punto 3). La dirección `.ics` privada también es una clave: quien la tenga puede ver el calendario.
 11. **Lo escrito en una tecla HTTP** (dirección y contenido) se guarda con los botones, llega a las tablets emparejadas y sale en el respaldo. Muchos webhooks llevan su clave en la dirección.
 12. **Home Assistant por `http://` y OBS por `ws://`** viajan sin cifrar en la red local. Con Home Assistant eso incluye el token: usa `https://` si no confías en la red.
+13. **"Escuchar aquí" manda todo lo que suena en la Mac**, incluidas llamadas, a cualquier tablet emparejada que lo pida. Viaja por el canal cifrado, no se guarda y no incluye el micrófono. Se apaga en el panel ("Escuchar en la tablet el sonido de esta computadora").
 
 ## Qué sale de la computadora
 

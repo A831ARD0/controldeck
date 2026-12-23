@@ -14,7 +14,7 @@ export const LIMITS = {
 };
 
 // Acciones que coordina la tablet entre varias computadoras (no las ejecuta un solo agente).
-export const TABLET_ACTIONS = ['clipboard', 'wake', 'cycle', 'stat', 'volume', 'touchpad', 'windows'];
+export const TABLET_ACTIONS = ['clipboard', 'wake', 'cycle', 'stat', 'volume', 'touchpad', 'windows', 'listen'];
 export const STAT_METRICS = ['cpu', 'ram', 'battery', 'app', 'clock', 'music', 'weather', 'calendar', 'ha', 'twitch'];
 // Servicios que se configuran en el panel de una computadora. La tablet nunca ve sus claves.
 export const INTEGRATIONS = ['http', 'ha', 'obs', 'twitch', 'discord'];
@@ -57,6 +57,9 @@ export function windowFrame(op) {
 export const isWindowId = (id) => typeof id === 'string' && /^(front|\d{1,20}(:\d{1,4})?)$/.test(id);
 // Pestaña de un navegador: t:<ventana o proceso>:<ventana del navegador>:<pestaña>.
 export const isTabId = (id) => typeof id === 'string' && /^t:\d{1,20}:\d{1,12}:\d{1,4}$/.test(id);
+
+// Dirección de unos audífonos o bocina Bluetooth, como la da macOS.
+export const isBluetoothId = (id) => typeof id === 'string' && /^([0-9a-f]{2}-){5}[0-9a-f]{2}$/.test(id);
 
 const MODIFIERS = new Set(['mod', 'ctrl', 'shift', 'alt', 'cmd', 'win', 'meta', 'option']);
 const PUNCTUATION = ['minus', 'equal', 'comma', 'period', 'slash', 'semicolon', 'quote',
@@ -315,6 +318,13 @@ export function validateAction(a, { inMulti = false } = {}) {
       return { type: 'window', op: a.op };
     case 'windows':
       return { type: 'windows' };
+    case 'headphones':
+      if (inMulti) throw new ActionError('Los audífonos no pueden ir dentro de una secuencia');
+      if (!isBluetoothId(a.device)) throw new ActionError('Elige qué audífonos conectar');
+      return { type: 'headphones', device: a.device, name: str(a.name, 60, 'el nombre de los audífonos') };
+    case 'listen':
+      if (inMulti) throw new ActionError('Escuchar aquí no puede ir dentro de una secuencia');
+      return { type: 'listen', ...(a.background === true ? { background: true } : {}), ...(a.low === true ? { low: true } : {}) };
     default:
       throw new ActionError('Tipo de acción desconocido');
   }
@@ -455,6 +465,8 @@ export function actionHint(a) {
     case 'touchpad': return a.keyboard ? 'Escribe en la computadora con el teclado de la tablet' : 'Toca para usar como mouse y teclado';
     case 'window': return `Ventana activa: ${WINDOW_OP_NAMES[a.op]?.toLowerCase()}`;
     case 'windows': return 'Lista de ventanas abiertas';
+    case 'headphones': return a.name ? `Pasa ${a.name} a la Mac` : 'Pasa tus audífonos a la Mac';
+    case 'listen': return 'El sonido de la Mac en este dispositivo';
     default: return '';
   }
 }

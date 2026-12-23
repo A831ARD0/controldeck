@@ -120,14 +120,18 @@ export function handleConnection(ws, ip, ctx) {
     if (p.k === 'state.want') {
       activity.want(session, { music: p.music === true, audio: p.audio === true });
       ctx.integrations.want(session, p);
+      ctx.headphones.want(session, p.phones === true);
       return void send({ k: 'integ', ...ctx.integrations.snapshot() });
     }
     if (p.k === 'windows.watch') return void (p.on === true ? ctx.windowsWatch.add(session) : ctx.windowsWatch.remove(session));
+    if (p.k === 'monitor.watch') return void (p.on === true ? ctx.monitor.add(session) : ctx.monitor.remove(session));
+    if (p.k === 'listen.ack') return void ctx.listen.ack(session, p.n);
+    if (p.k === 'listen.stop') return void ctx.listen.remove(session);
     const reqId = Number.isSafeInteger(p.reqId) ? p.reqId : null;
     const reply = (body) => send({ k: 'result', reqId, ...body });
     try {
       switch (p.k) {
-        case 'ping': return reply({ ok: true });
+        case 'ping': return reply({ ok: true, now: Date.now() });
         case 'deck.get': return reply({ ok: true, deck: store.getDeck() });
         case 'deck.save': {
           const deck = store.saveDeck(p.deck);
@@ -168,6 +172,11 @@ export function handleConnection(ws, ip, ctx) {
           return reply({ ok: true, weather: await ctx.weather.get(p.lat, p.lon) });
         case 'integ.options':
           return reply({ ok: true, options: await ctx.integrations.options(p.kind) });
+        case 'phones.list':
+          return reply({ ok: true, list: await ctx.headphones.list() });
+        case 'listen.start':
+          ctx.listen.add(session, { bin: p.bin === true });
+          return reply({ ok: true });
         case 'music.art':
           return reply({ ok: true, ...await ctx.artwork.get() });
         case 'log.get':
@@ -209,11 +218,16 @@ export function handleConnection(ws, ip, ctx) {
     activity.want(session, { music: false, audio: false });
     ctx.integrations.want(session, null);
     ctx.windowsWatch.remove(session);
+    ctx.monitor.remove(session);
+    ctx.headphones.want(session, false);
+    ctx.listen.remove(session);
   });
 
   const session = {
     get deviceId() { return device?.id ?? null; },
     send,
+    sendBytes(bytes) { if (channel && ws.readyState === 1) ws.send(channel.wrapBytes(bytes)); },
+    get buffered() { return ws.bufferedAmount; },
     kick() { ws.close(4003, 'revoked'); },
   };
   return session;

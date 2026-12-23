@@ -7,7 +7,7 @@ import { MUTE_STATE } from '../shared/actions.js';
 
 const $ = (id) => document.getElementById(id);
 const LINE = { mic: '🎙️', camera: '📹', volume: '🔊', voloff: '🔇', phones: '🎧', music: '🎵', play: '▶️', pause: '⏸️', prev: '⏮️', next: '⏭️', live: '📡', film: '🎬', record: '⏺️', image: '🖼️', moon: '🌙', sun: '☀️', power: '⏻', lock: '🔒', bolt: '⚡', bell: '🔔', globe: '🌐', mail: '📧', chat: '💬', date: '📅', clock: '🕒', home: '🏠', folder: '📁', search: '🔎', edit: '✏️', check: '✅', close: '✖️', plus: '➕', trash: '🗑️', repeat: '🔁', star: '⭐', code: '💻', layers: '🗂️', laptop: '💻', grid: '🔲' };
-const UNSUPPORTED = { touchpad: 1, windows: 1 };
+const UNSUPPORTED = { touchpad: 1, windows: 1, listen: 1 };
 let deck = null;
 let pageId = null;
 let cells = [];
@@ -46,7 +46,7 @@ function ink(hex) { const n = parseInt((hex || '#3e63dd').slice(1), 16); return 
 function look(b) {
   const a = b.action;
   if (a.type === 'media' && MUTE_STATE[a.cmd]) { const m = conns.mutedFor(b.target, a.cmd); return [m, true, m === null ? '' : m ? 'Silenciado' : 'Activo']; }
-  if (hasState(a)) { const s = keyState(a, conns.integFor(a.type, b.target)); return [s.on, s.bad, s.text]; }
+  if (hasState(a)) { const s = keyState(a, conns.dataFor(b)); return [s.on, s.bad, s.text]; }
   if (a.type === 'cycle') { const s = a.steps[conns.cycleIndex(b)]; return [null, false, s.label || '']; }
   if (a.type === 'volume') { const v = conns.stateFor(b.target); return [null, false, v && v.state && v.state.volume != null ? `${v.state.volume} %` : '']; }
   if (a.type !== 'stat') return [null, false, UNSUPPORTED[a.type] ? 'En la app completa' : ''];

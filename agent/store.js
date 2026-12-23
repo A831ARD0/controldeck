@@ -9,7 +9,7 @@ import { validateDeck, validateAutomations } from '../shared/actions.js';
 import { defaultDeck } from './default-deck.js';
 
 export const DEFAULT_POLICY = {
-  allow: { hotkey: true, text: true, open: true, media: true, power: true, script: false, clipboard: true, wake: true, mouse: true, automations: true, window: true, notifications: true, http: true, integrations: true, mcp: false, mcpRun: false },
+  allow: { hotkey: true, text: true, open: true, media: true, power: true, script: false, clipboard: true, wake: true, mouse: true, automations: true, window: true, notifications: true, http: true, integrations: true, listen: true, mcp: false, mcpRun: false },
   // Tipos que la tablet debe confirmar explícitamente antes de ejecutarse.
   confirm: { power: true, script: true },
 };

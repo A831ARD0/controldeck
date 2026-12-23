@@ -11,7 +11,7 @@ if (fromHash) {
 const token = sessionStorage.getItem(TOKEN_KEY);
 const app = document.getElementById('app');
 
-const TYPE_LABELS = { hotkey: 'Atajos de teclado', text: 'Escribir texto', open: 'Abrir apps y páginas', media: 'Multimedia', power: 'Energía (bloquear, suspender, apagar)', script: 'Scripts de la carpeta de scripts', clipboard: 'Enviar y recibir lo copiado', wake: 'Encender otras computadoras', mouse: 'Mover el mouse (touchpad)', automations: 'Automatizaciones (por app o por hora)', window: 'Ver y acomodar ventanas', notifications: 'Mostrar en la tablet las notificaciones de esta computadora', http: 'Mandar peticiones HTTP y webhooks', integrations: 'Integraciones (calendario, Home Assistant, OBS, Twitch, Discord)', mcp: 'Asistentes de IA (MCP): ver y editar los botones', mcpRun: 'Asistentes de IA (MCP): también ejecutar botones' };
+const TYPE_LABELS = { hotkey: 'Atajos de teclado', text: 'Escribir texto', open: 'Abrir apps y páginas', media: 'Multimedia', power: 'Energía (bloquear, suspender, apagar)', script: 'Scripts de la carpeta de scripts', clipboard: 'Enviar y recibir lo copiado', wake: 'Encender otras computadoras', mouse: 'Mover el mouse (touchpad)', automations: 'Automatizaciones (por app o por hora)', window: 'Ver y acomodar ventanas', listen: 'Escuchar en la tablet el sonido de esta computadora (Mac)', notifications: 'Mostrar en la tablet las notificaciones de esta computadora', http: 'Mandar peticiones HTTP y webhooks', integrations: 'Integraciones (calendario, Home Assistant, OBS, Twitch, Discord)', mcp: 'Asistentes de IA (MCP): ver y editar los botones', mcpRun: 'Asistentes de IA (MCP): también ejecutar botones' };
 
 function h(tag, props = {}, ...children) {
   const el = document.createElement(tag);

@@ -488,7 +488,7 @@ button { font: inherit; color: inherit; }
 /* ---------- Notificaciones ---------- */
 
 .tool.bell { position: relative; }
-.tool.bell[hidden] { display: none; }
+.tool[hidden] { display: none; }
 .bell-count { position: absolute; top: -4px; right: -4px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 99px; background: var(--accent); color: #fff; font: 700 11px/18px var(--font); text-align: center; box-shadow: 0 0 0 2px var(--bg); }
 .bell-count[hidden] { display: none; }
 .notif-banner {
@@ -655,3 +655,44 @@ a.btn { text-decoration: none; }
   .steps .step > select { flex: 1 1 0; min-width: 0; }
   .steps .step.inside { margin-left: 14px; }
 }
+
+/* ---------- Pestaña de monitoreo ---------- */
+
+.mon-panel { max-width: 1400px; }
+.mon-note { margin: 4px 0 14px; }
+.mon-grid { display: grid; gap: 16px; grid-auto-flow: dense; grid-template-columns: repeat(8, minmax(0, 1fr)); grid-auto-rows: 128px; }
+.mon-grid .size-large { grid-column: span 2; grid-row: span 2; }
+.mon-slot { display: grid; min-width: 0; }
+.mon-card { cursor: default; }
+.mon-card .widget { gap: 6px; }
+.mon-card .w-value { font-size: 28px; white-space: nowrap; }
+.mon-card.size-large .w-value { font-size: 40px; }
+.mon-name { display: flex; align-items: center; gap: 7px; min-width: 0; font-weight: 700; font-size: 15px; white-space: nowrap; }
+.mon-name .ico { color: var(--c); }
+.mon-card .w-spark { height: 48%; }
+.w-spark .second { opacity: .55; stroke-dasharray: 3 3; }
+.mon-ram .w-spark, .mon-gpu .w-spark, .mon-net .w-spark { height: 42%; }
+.mon-cores { display: flex; gap: 4px; height: 44px; margin-top: 4px; position: relative; z-index: 1; }
+.mon-cores span { flex: 1; max-width: 26px; display: flex; align-items: flex-end; border-radius: 4px; overflow: hidden; background: color-mix(in oklab, var(--ink) 9%, transparent); }
+.mon-cores i { display: block; width: 100%; border-radius: 4px; background: var(--c); transition: height .4s ease; }
+.mon-speeds, .mon-speeds span { display: flex; align-items: center; gap: 6px; }
+.widget .mon-speeds { justify-content: space-between; gap: 10px; font-variant-numeric: tabular-nums; }
+.mon-speeds b { font-size: 17px; white-space: nowrap; }
+.mon-speeds .up { color: var(--ink-2); }
+.mon-meter { display: block; height: 12px; margin-top: auto; border-radius: 6px; overflow: hidden; background: color-mix(in oklab, var(--ink) 11%, transparent); }
+.mon-meter i { display: block; height: 100%; border-radius: 6px; background: var(--c); transition: width .4s ease; }
+.mon-meter[data-level="mid"] i { background: var(--warn); }
+.mon-meter[data-level="high"] i { background: var(--danger); }
+.mon-volume .vol { margin-top: auto; }
+.mon-applist { list-style: none; margin: 4px 0 0; padding: 0; flex: 1; display: flex; flex-direction: column; justify-content: space-between; min-height: 0; }
+.mon-applist li { display: grid; grid-template-columns: minmax(0, 1fr) auto 62px; column-gap: 8px; align-items: baseline; font-size: 14px; font-variant-numeric: tabular-nums; }
+.mon-applist .n { font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mon-applist .m { color: var(--ink-2); font-size: 12.5px; text-align: right; }
+.mon-applist .b { grid-column: 1 / -1; height: 4px; margin-top: 3px; border-radius: 2px; background: color-mix(in oklab, var(--ink) 9%, transparent); overflow: hidden; }
+.mon-applist .b i { display: block; height: 100%; border-radius: 2px; background: var(--c); }
+.mon-city { cursor: pointer; align-items: center; justify-content: center; gap: 6px; color: var(--ink); }
+.mon-edit { position: absolute; top: 8px; left: 50%; transform: translateX(-50%); width: 44px; height: 40px; border: 0; background: transparent; color: var(--ink-3); display: grid; place-items: center; cursor: pointer; }
+.mon-panel.is-stale .mon-cpu, .mon-panel.is-stale .mon-ram, .mon-panel.is-stale .mon-gpu, .mon-panel.is-stale .mon-net, .mon-panel.is-stale .mon-disk, .mon-panel.is-stale .mon-power, .mon-panel.is-stale .mon-apps { opacity: .5; }
+@media (max-width: 1100px) { .mon-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); } }
+@media (max-width: 860px) { .mon-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+@media (max-width: 560px) { .mon-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }

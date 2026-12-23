@@ -98,4 +98,4 @@ export const LINE_ICONS = ['mic', 'camera', 'volume', 'voloff', 'phones', 'music
   'trash', 'repeat', 'star', 'code', 'layers', 'laptop', 'grid'];
 export const lineIcon = (v) => { const n = /^i:([a-z]{1,6})$/.exec(v ?? '')?.[1]; return n && PATHS[n] ? n : null; };
 
-export const ACTION_ICONS = { hotkey: 'keyboard', text: 'type', open: 'open', media: 'music', power: 'power', script: 'code', multi: 'layers', clipboard: 'clipboard', wake: 'sunrise', cycle: 'repeat', stat: 'gauge', http: 'globe', ha: 'home', obs: 'live', twitch: 'chat', discord: 'phones', volume: 'volume', touchpad: 'touchpad', window: 'win-center', windows: 'windows' };
+export const ACTION_ICONS = { hotkey: 'keyboard', text: 'type', open: 'open', media: 'music', power: 'power', script: 'code', multi: 'layers', clipboard: 'clipboard', wake: 'sunrise', cycle: 'repeat', stat: 'gauge', http: 'globe', ha: 'home', obs: 'live', twitch: 'chat', discord: 'phones', volume: 'volume', touchpad: 'touchpad', headphones: 'phones', listen: 'volume', window: 'win-center', windows: 'windows' };

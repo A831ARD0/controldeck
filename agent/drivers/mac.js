@@ -6,6 +6,7 @@ import os from 'node:os';
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFile as nodeExecFile, spawn as nodeSpawn } from 'node:child_process';
+import { isCompiled } from '../assets.js';
 
 const MAC_KEY_CODES = {
   enter: 36, tab: 48, space: 49, escape: 53, backspace: 51, delete: 117, insert: 114,
@@ -97,6 +98,71 @@ const SET_VOLUME_SCRIPT = `on run argv
   set volume output volume ((item 1 of argv) as integer)
   if output muted of (get volume settings) then set volume output muted false
 end run`;
+
+// Audífonos y bocinas Bluetooth ya emparejados con la Mac. Sin argumentos devuelve la lista; con una
+// dirección los conecta y pone ahí el sonido y el micrófono, o los suelta si ya estaban conectados. macOS no da el
+// nombre del aparato de sonido como texto simple, así que se reconoce porque aparece al conectar.
+const HEADPHONES_JXA = `ObjC.import('Foundation');
+ObjC.import('IOBluetooth');
+ObjC.import('CoreAudio');
+ObjC.bindFunction('AudioObjectGetPropertyData', ['int', ['uint32', 'void*', 'uint32', 'void*', 'void*', 'void*']]);
+ObjC.bindFunction('AudioObjectSetPropertyData', ['int', ['uint32', 'void*', 'uint32', 'void*', 'uint32', 'void*']]);
+var GLOBAL = 0x676c6f62, OUTPUT = 0x6f757470, INPUT = 0x696e7074, DEVICES = 0x64657623, TRANSPORT = 0x7472616e, STREAMS = 0x73746d23, DEFAULT_OUTPUT = 0x644f7574, DEFAULT_INPUT = 0x64496e20, BLUETOOTH = 0x626c7565;
+function u32(list) {
+  var d = $.NSMutableData.dataWithLength(list.length * 4), p = Ref('uint32');
+  for (var i = 0; i < list.length; i++) { p[0] = list[i]; d.replaceBytesInRangeWithBytes($.NSMakeRange(i * 4, 4), p); }
+  return d;
+}
+function at(d, i) { var p = Ref('uint32'); d.getBytesRange(p, $.NSMakeRange(i * 4, 4)); return p[0]; }
+function get(obj, sel, scope, max) {
+  var v = $.NSMutableData.dataWithLength(max * 4), n = u32([max * 4]), out = [];
+  if ($.AudioObjectGetPropertyData(obj, u32([sel, scope, 0]).mutableBytes, 0, null, n.mutableBytes, v.mutableBytes) !== 0) return out;
+  for (var i = 0, c = at(n, 0) / 4; i < c; i++) out.push(at(v, i));
+  return out;
+}
+// Aparatos de sonido Bluetooth con salida (o con micrófono). Unos audífonos pueden ser dos aparatos.
+function bluetooth(scope) {
+  return get(1, DEVICES, GLOBAL, 128).filter(function (d) { return get(d, TRANSPORT, GLOBAL, 1)[0] === BLUETOOTH && get(d, STREAMS, scope, 16).length > 0; });
+}
+function appeared(scope, before, tries) {
+  for (var t = 0; t < tries; t++) {
+    var d = bluetooth(scope).filter(function (d) { return before.indexOf(d) < 0; })[0];
+    if (d) return d;
+    delay(0.1);
+  }
+  return null;
+}
+function use(sel, dev) {
+  return get(1, sel, GLOBAL, 1)[0] === dev || $.AudioObjectSetPropertyData(1, u32([sel, GLOBAL, 0]).mutableBytes, 0, null, 4, u32([dev]).mutableBytes) === 0;
+}
+function run(argv) {
+  var paired = $.IOBluetoothDevice.pairedDevices, list = [], total = Number(paired.count) || 0;
+  for (var i = 0; i < total; i++) {
+    var d = paired.objectAtIndex(i);
+    if (Number(d.deviceClassMajor) !== 4) continue;
+    list.push({ d: d, id: String(ObjC.unwrap(d.addressString)).toLowerCase(), name: String(ObjC.unwrap(d.name) || ''), connected: Boolean(d.isConnected) });
+  }
+  if (argv.length === 0) return JSON.stringify(list.map(function (x) { return { id: x.id, name: x.name, connected: x.connected }; }));
+  var x = list.filter(function (x) { return x.id === argv[0]; })[0];
+  if (!x) throw new Error('Esos audífonos no están emparejados con esta Mac');
+  if (x.connected) {
+    x.d.closeConnection;
+    for (var t = 0; t < 30 && x.d.isConnected; t++) delay(0.1);
+    if (x.d.isConnected) throw new Error('Los audífonos no se soltaron');
+    return JSON.stringify({ connected: false });
+  }
+  var outs = bluetooth(OUTPUT), ins = bluetooth(INPUT);
+  x.d.openConnection($());
+  for (var t = 0; t < 20 && !x.d.isConnected; t++) delay(0.1);
+  if (!x.d.isConnected) throw new Error('No se pudieron conectar. Sácalos del estuche, acércalos a la Mac y revisa que estén prendidos');
+  // El aparato de sonido aparece un momento después de conectar.
+  var out = appeared(OUTPUT, outs, 60);
+  if (!out) throw new Error('Los audífonos se conectaron, pero la Mac no los muestra como salida de sonido');
+  if (!use(DEFAULT_OUTPUT, out)) throw new Error('Los audífonos se conectaron, pero no se pudo pasar el sonido');
+  var mic = appeared(INPUT, ins, 15);
+  if (mic) use(DEFAULT_INPUT, mic);
+  return JSON.stringify({ connected: true });
+}`;
 
 // Estado real del sonido y del micrófono, y silenciar el micrófono, con CoreAudio (AppleScript no
 // sabe silenciar la entrada). argv: nada = solo leer; "toggle", "true" o "false" = cambiar el
@@ -471,7 +537,10 @@ function run(argv) {
 
 const SYSTEM_EVENTS_POWER = { restart: 'tell application "System Events" to restart', shutdown: 'tell application "System Events" to shut down' };
 
-export function createMacDriver({ execFile = nodeExecFile, spawn = nodeSpawn, fetchImpl = globalThis.fetch } = {}) {
+// El programa que captura el sonido solo viene dentro de la app compilada.
+const AUDIO_HELPER = isCompiled ? path.join(path.dirname(process.execPath), 'controldeck-audio') : '';
+
+export function createMacDriver({ execFile = nodeExecFile, spawn = nodeSpawn, fetchImpl = globalThis.fetch, audioHelper = AUDIO_HELPER } = {}) {
   let micLevel = 75; // último nivel del micrófono antes de bajarlo a 0
   let pointerProc = null;
   const iphoneApps = new Map();
@@ -571,6 +640,48 @@ export function createMacDriver({ execFile = nodeExecFile, spawn = nodeSpawn, fe
       return { volume, muted, micMuted };
     },
 
+    async headphones() {
+      return JSON.parse(await run('osascript', ['-l', 'JavaScript', '-e', HEADPHONES_JXA]));
+    },
+
+    async toggleHeadphones(id) {
+      try {
+        return JSON.parse(await run('osascript', ['-l', 'JavaScript', '-e', HEADPHONES_JXA, id], { timeout: 45_000 }));
+      } catch (err) {
+        throw new Error(err.message.replace(/^.*?execution error: (Error: )*/s, '').replace(/ \(-?\d+\)$/, ''));
+      }
+    },
+
+    // Por qué no se puede capturar el sonido (null si se puede).
+    captureProblem() {
+      const [major, minor] = os.release().split('.').map(Number);
+      if (major < 23 || (major === 23 && minor < 4)) return 'Escuchar aquí necesita macOS 14.4 o posterior';
+      return fs.existsSync(audioHelper) ? null : 'Escuchar aquí solo funciona con la app ControlDeck instalada en la Mac';
+    },
+
+    // Captura el sonido de la Mac con el programa que va dentro de la app (native/audio-tap.swift).
+    captureAudio({ onPacket, onClose }) {
+      const proc = spawn(audioHelper, [], { stdio: ['pipe', 'pipe', 'pipe'] });
+      let buf = Buffer.alloc(0);
+      let why = '';
+      let done = false;
+      const close = (r) => { if (!done) { done = true; onClose(r); } };
+      proc.stdin.on('error', () => {});
+      proc.stdout.on('data', (d) => {
+        buf = buf.length ? Buffer.concat([buf, d]) : d;
+        while (buf.length >= 12) {
+          const n = buf.readUInt32LE(0);
+          if (buf.length < 4 + n) break;
+          onPacket(buf.readDoubleLE(4), buf.subarray(12, 4 + n));
+          buf = buf.subarray(4 + n);
+        }
+      });
+      proc.stderr.on('data', (d) => { why = (why + d).slice(0, 200); });
+      proc.on('error', (err) => close({ changed: false, error: `No se pudo capturar el sonido: ${err.message}` }));
+      proc.on('close', (code) => close({ changed: code === 75, error: why ? `No se pudo capturar el sonido: ${why}` : '' }));
+      return { stop: () => proc.stdin.end() };
+    },
+
     async nowPlaying() {
       const out = (await run('osascript', ['-l', 'JavaScript', '-e', NOW_PLAYING_JXA])).trim();
       if (!out) return null;
@@ -600,6 +711,19 @@ export function createMacDriver({ execFile = nodeExecFile, spawn = nodeSpawn, fe
 
     async memory() {
       return parseVmStat(await run('vm_stat', []), os.totalmem());
+    },
+
+    diskRoot: '/System/Volumes/Data',
+
+    // Contadores para la pestaña Monitoreo: red, gráficos y procesos. Lo que falle queda en null.
+    async system() {
+      const quiet = (p) => p.catch(() => null);
+      const [net, gpu, procs] = await Promise.all([
+        quiet(run('netstat', ['-ibn'])),
+        quiet(run('ioreg', ['-r', '-d', '1', '-w', '0', '-c', 'IOAccelerator'])),
+        quiet(run('ps', ['-Aceo', 'pcpu=,rss=,comm='])),
+      ]);
+      return { net: net && parseNetstat(net), gpu: gpu && parseGpu(gpu), procs: procs && parsePs(procs, os.cpus().length) };
     },
 
     async battery() {
@@ -690,9 +814,37 @@ export function parseVmStat(out, total) {
   return Number.isFinite(used) && total > 0 ? Math.min(100, Math.round((100 * used) / total)) : null;
 }
 
+// Bytes recibidos y enviados por las redes físicas (en0, en1…), una línea por interfaz.
+export function parseNetstat(out) {
+  let rx = 0, tx = 0, found = false;
+  for (const line of out.split('\n')) {
+    if (!/^en\d+\*?\s+\d+\s+<Link#/.test(line)) continue;
+    const c = line.trim().split(/\s+/);
+    const [i, o] = [Number(c.at(-5)), Number(c.at(-2))];
+    if (Number.isFinite(i) && Number.isFinite(o)) { rx += i; tx += o; found = true; }
+  }
+  return found ? { rx, tx } : null;
+}
+
+export function parseGpu(out) {
+  const all = [...out.matchAll(/"Device Utilization %"=(\d+)/g)].map((m) => Number(m[1]));
+  return all.length ? Math.max(...all) : null;
+}
+
+// "39.1 61888 Claude Helper (Renderer)" → { name: 'Claude', cpu, mem }. `ps` cuenta 100 % por
+// núcleo; aquí es el porcentaje de toda la computadora, igual que la gráfica de procesador.
+export function parsePs(out, cores) {
+  return out.split('\n').flatMap((line) => {
+    const m = /^\s*([\d.,]+)\s+(\d+)\s+(.+?)\s*$/.exec(line);
+    if (!m) return [];
+    const name = m[3].replace(/ (Web Content|Helper)( .*)?$/, '').replace(/^com\.apple\.WebKit\..*$/, 'Páginas web (Safari y apps)');
+    return [{ name, cpu: Number(m[1].replace(',', '.')) / cores, mem: Number(m[2]) * 1024 }];
+  });
+}
+
 export function parseIoregIdle(out) {
   const m = /"HIDIdleTime"\s*=\s*(\d+)/.exec(out);
   return m ? Math.floor(Number(m[1]) / 1e6) : 0;
 }
 
-export const _scripts = { AUDIO_JXA, MEDIA_APP_JXA, HOTKEY_SCRIPT, TEXT_SCRIPT, VOLUME_SCRIPT, MEDIA_KEY_JXA, SET_VOLUME_SCRIPT, POINTER_JXA, NOW_PLAYING_JXA, LIST_WINDOWS_JXA, WINDOW_JXA, LIST_TABS_JXA, TAB_JXA, NOTIFS_JXA };
+export const _scripts = { AUDIO_JXA, HEADPHONES_JXA, MEDIA_APP_JXA, HOTKEY_SCRIPT, TEXT_SCRIPT, VOLUME_SCRIPT, MEDIA_KEY_JXA, SET_VOLUME_SCRIPT, POINTER_JXA, NOW_PLAYING_JXA, LIST_WINDOWS_JXA, WINDOW_JXA, LIST_TABS_JXA, TAB_JXA, NOTIFS_JXA };
