@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { validateButton, validateAction } from '../shared/actions.js';
 import { createWeather } from '../agent/weather.js';
+import { locate, createHere } from '../web/place.js';
 import { createArtwork, imageDataUrl } from '../agent/artwork.js';
 import { createActivityMonitor } from '../agent/activity.js';
 import { createMacDriver } from '../agent/drivers/mac.js';
@@ -17,6 +18,28 @@ test('tamaño y estilo: se guardan solo los conocidos', () => {
   assert.deepEqual([b.size, b.style, b.icon], ['large', 'solid', 'i:volume']);
   const c = validateButton({ ...base, size: 'enorme', style: '<b>' });
   assert.ok(!('size' in c) && !('style' in c));
+});
+
+test('clima: la ubicación se redondea, se renueva sola y no se pide sin permiso', async () => {
+  const geo = { getCurrentPosition: (ok) => ok({ coords: { latitude: 17.06542, longitude: -96.72365 } }) };
+  const mine = { name: 'Mi ubicación', lat: 17.07, lon: -96.72, here: true };
+  assert.deepEqual(await locate(geo, true), mine);
+  assert.deepEqual(validateAction({ type: 'stat', metric: 'weather', place: mine }).place, mine);
+  await assert.rejects(locate(geo, false), /https/);
+  await assert.rejects(locate({ getCurrentPosition: (ok, no) => no({ code: 1 }) }, true), /permiso/);
+  let on = false, t = 1, asked = 0;
+  const here = createHere({ allowed: () => on, onChange() {}, now: () => t, find: async () => { asked++; return { ...mine, lat: 20 + asked }; } });
+  assert.equal(here.resolve(mine), mine);
+  assert.equal(asked, 0);
+  on = true;
+  here.resolve(mine); here.resolve(mine);
+  await new Promise((r) => setImmediate(r));
+  assert.equal(here.resolve(mine).lat, 21);
+  t += 16 * 60_000;
+  here.resolve(mine);
+  await new Promise((r) => setImmediate(r));
+  assert.equal(here.resolve(mine).lat, 22);
+  assert.equal(here.resolve(place), place);
 });
 
 test('clima: exige ciudad y redondea las coordenadas', () => {

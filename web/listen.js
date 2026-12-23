@@ -1,14 +1,9 @@
 // "Escuchar aquí": reproduce en esta tablet o teléfono el sonido de una computadora. Llega por el
-// canal cifrado en trozos cortos que se programan uno tras otro, con una reserva pequeña que crece
-// si la red se atrasa y se achica cuando deja de fallar.
+// canal cifrado en trozos cortos que createSmoother une en un sonido continuo.
 
-import { packSound, unpackSound } from '/shared/sound.js';
+import { packSound, unpackSound, createSmoother } from '/shared/sound.js';
 
-// start: reserva inicial; max: hasta dónde crece; keep: la mínima que se conserva al recortar.
-const NORMAL = { start: 0.08, max: 0.3, keep: 0.06, grow: 0.02, extra: 0.25 };
-const LOW = { start: 0.04, max: 0.12, keep: 0.03, grow: 0.01, extra: 0.15 };
-const ACK_EVERY = 5; // trozos
-const CALM_MS = 10_000; // sin cortes durante este rato: la reserva se achica poco a poco
+const ACK_EVERY = 3; // trozos; confirmar seguido también evita que se duerma el Wi-Fi del teléfono
 const loud = (x) => x > 0.0005 || x < -0.0005;
 const QUIET_MS = 4000;
 
@@ -17,18 +12,12 @@ export function createListener({ conns, onChange, onError }) {
   let client = null; // conexión en la que ya se pidió
   let ctx = null;
   let out = null; // a dónde va el sonido
+  let smoother = null;
   let audio = null; // reproductor que lo mantiene con la pantalla bloqueada
-  let mode = NORMAL;
-  let cutAt = 0;
   let offset = null;
   let bestRtt = Infinity;
   let delays = [];
   let delay = 0; // ms, el de los últimos 2 s
-  let next = 0;
-  let target = NORMAL.start;
-  let keep = NORMAL.keep;
-  let slack = Infinity;
-  let trim = 0;
   let loudAt = 0;
   let startedAt = 0;
   let timer = null;
@@ -56,7 +45,7 @@ export function createListener({ conns, onChange, onError }) {
     if (!a) return void stop();
     if (a.live.status !== 'ready' || a.live.client === client) return;
     const mine = client = a.live.client;
-    next = 0; offset = null; bestRtt = Infinity; delays = []; delay = 0;
+    offset = null; bestRtt = Infinity; delays = []; delay = 0;
     askTime();
     conns.requestTo(key, { k: 'listen.start', bin: true }).catch((e) => { if (client === mine && a.live.status === 'ready') stop(e.message); });
   }
@@ -64,12 +53,12 @@ export function createListener({ conns, onChange, onError }) {
   // Se llama directo desde el toque: el navegador solo deja empezar a sonar así.
   function start(agentKey, { background = false, low = false } = {}) {
     key = agentKey; client = null;
-    mode = low ? LOW : NORMAL;
-    next = 0; target = mode.start; keep = mode.keep; slack = Infinity; trim = 0; loudAt = 0; startedAt = Date.now();
+    loudAt = 0; startedAt = Date.now();
     // 'playback' suena en iPhone y iPad aunque esté en silencio, pero agrega retraso.
     category(low ? 'auto' : 'playback');
     ctx = new (window.AudioContext ?? window.webkitAudioContext)({ latencyHint: 'interactive' });
     ctx.resume().catch(() => {});
+    smoother = createSmoother({ outRate: ctx.sampleRate, low });
     out = ctx.destination;
     if (background) {
       out = ctx.createMediaStreamDestination();
@@ -78,10 +67,6 @@ export function createListener({ conns, onChange, onError }) {
       audio.play().catch(() => { if (ctx && audio) { audio = null; out = ctx.destination; onError('Este dispositivo no permite seguir con la pantalla bloqueada; deja ControlDeck a la vista'); } });
     }
     timer = setInterval(() => {
-      // Lo que sobró en la reserva durante estos 2 s es retraso de más: se recorta.
-      trim = slack < Infinity && slack > keep + 0.02 ? slack - keep : 0;
-      slack = Infinity;
-      if (Date.now() - Math.max(cutAt, startedAt) > CALM_MS) { target = Math.max(mode.start, target * 0.9); keep = Math.max(mode.keep, keep * 0.9); }
       delay = delays.length ? Math.round(delays.sort((a, b) => a - b)[delays.length >> 1] / 10) * 10 : 0;
       delays = [];
       if (key && agent()?.live.status === 'ready') askTime();
@@ -112,27 +97,23 @@ export function createListener({ conns, onChange, onError }) {
     if (p.n && p.n % ACK_EVERY === 0) conns.sendTo(key, { k: 'listen.ack', n: p.n });
     if (ctx.state !== 'running') { ctx.resume().catch(() => {}); return; }
     const now = ctx.currentTime;
-    const long = p.frames / p.rate;
-    if (next < now + 0.005) {
-      if (next > 0) { cutAt = Date.now(); target = Math.min(mode.max, target + mode.grow); keep = Math.min(target, keep + 0.005); }
-      next = now + target;
-    }
-    slack = Math.min(slack, next - now);
-    if (trim >= long || next - now > target + mode.extra) { trim -= long; return; }
-    const buf = ctx.createBuffer(2, p.frames, p.rate);
-    buf.getChannelData(0).set(p.left);
-    buf.getChannelData(1).set(p.right);
     if (p.left.some(loud) || p.right.some(loud)) loudAt = Date.now();
+    const r = smoother.push(p, now);
+    if (!r) return;
+    const buf = ctx.createBuffer(2, r.left.length, ctx.sampleRate);
+    buf.getChannelData(0).set(r.left);
+    buf.getChannelData(1).set(r.right);
     const s = ctx.createBufferSource();
     s.buffer = buf;
     s.connect(out);
-    s.start(next);
-    if (p.at && offset !== null) delays.push(Date.now() + offset + (next - now + (ctx.outputLatency || ctx.baseLatency || 0)) * 1000 - p.at);
-    next += long;
+    s.start(r.at);
+    if (p.at && offset !== null) delays.push(Date.now() + offset + (r.at - now + (ctx.outputLatency || ctx.baseLatency || 0)) * 1000 - p.at);
   }
 
   return {
+    get key() { return key; },
     get active() { return key !== null; },
+    get delay() { return key && loudAt && Date.now() - loudAt < QUIET_MS ? delay : 0; },
     get background() { return audio !== null; },
     get name() { return agent()?.name ?? ''; },
     start,

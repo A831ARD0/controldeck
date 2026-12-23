@@ -3,6 +3,7 @@
 import { h, openSheet, field, segmented, toast } from './ui.js';
 import { icon, ACTION_ICONS, LINE_ICONS, lineIcon } from './icons.js';
 import { renderKey } from './keyview.js';
+import { HERE_HINT } from './place.js';
 import { PRESET_CATEGORIES, SWATCHES, EMOJIS } from './presets.js';
 import { validateButton, parseKeys, formatKeys, MEDIA_CMDS, POWER_CMDS, LIMITS, STAT_METRICS, CYCLE_MAX, WINDOW_OPS, WINDOW_OP_NAMES, HTTP_METHODS, HA_OPS, OBS_OPS, OBS_NAMED, TWITCH_OPS, TWITCH_AD_SECONDS, DISCORD_OPS, CONDITIONS } from '/shared/actions.js';
 
@@ -155,7 +156,7 @@ function actionPicker(kinds, a, ctx) {
   return { kind, box, read: () => fields.read() };
 }
 
-export function openButtonEditor({ button, isNew, agents, osFor, findPlace, options, onSave, onDelete, onDuplicate, onMove }) {
+export function openButtonEditor({ button, isNew, agents, osFor, findPlace, myPlace, options, onSave, onDelete, onDuplicate, onMove }) {
   const draft = structuredClone(button);
   draft.action ??= { type: 'hotkey', keys: '' };
   const err = h('div', { class: 'form-error', role: 'alert' });
@@ -378,7 +379,7 @@ export function openButtonEditor({ button, isNew, agents, osFor, findPlace, opti
         const chosen = h('p', { class: 'hint' });
         const results = h('div', { class: 'combo' });
         const city = h('input', { type: 'text', maxlength: '60', placeholder: 'Ej. Guadalajara', enterkeyhint: 'search' });
-        const showPlace = () => { chosen.textContent = place ? `Ciudad: ${place.name}` : 'Todavía no eliges ciudad.'; };
+        const showPlace = () => { chosen.textContent = place?.here ? 'Usa tu ubicación. En los dispositivos que no la compartan se ve la de este.' : place ? `Ciudad: ${place.name}` : 'Todavía no eliges ciudad.'; };
         const search = async () => {
           results.replaceChildren(h('span', { class: 'hint' }, 'Buscando…'));
           try {
@@ -389,11 +390,16 @@ export function openButtonEditor({ button, isNew, agents, osFor, findPlace, opti
             } }, [p.name, p.region].filter(Boolean).join(', '))) : [h('span', { class: 'hint' }, 'No encontré esa ciudad.')]));
           } catch (e) { results.replaceChildren(h('span', { class: 'form-error' }, e.message)); }
         };
+        const useMine = async () => {
+          results.replaceChildren(h('span', { class: 'hint' }, 'Buscando tu ubicación…'));
+          try { place = await myPlace(); results.replaceChildren(); showPlace(); onAny(); } catch (e) { results.replaceChildren(h('span', { class: 'form-error' }, e.message)); }
+        };
         city.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); search(); } });
         const cityBox = h('div', {}, chosen,
           h('div', { class: 'row' }, field('Buscar ciudad', city),
             h('div', { class: 'field', style: { flex: '0 0 auto', minWidth: '0', alignSelf: 'flex-end' } }, h('button', { type: 'button', class: 'btn', onclick: search }, icon('search', { size: 16 }), 'Buscar'))),
-          results, h('p', { class: 'hint' }, 'La ciudad se consulta en open-meteo.com desde la computadora principal. No se usa la ubicación de la tablet.'));
+          h('button', { type: 'button', class: 'btn', onclick: useMine }, icon('pin', { size: 16 }), 'Usar mi ubicación'),
+          results, h('p', { class: 'hint' }, HERE_HINT));
         const entity = suggestInput(a.entity, 'sensor.temperatura', loadOptions && (() => loadOptions('sensor')), onAny);
         const entityBox = h('div', {}, field('Dispositivo o sensor', entity.el));
         const statNote = h('p', { class: 'hint' });

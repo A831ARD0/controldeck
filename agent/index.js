@@ -84,7 +84,7 @@ export async function startAgent({
   const lanFiles = loadStatic(LAN_ROUTES, readAsset);
 
   const lanServer = http.createServer((req, res) => {
-    securityHeaders(res, { csp: LAN_CSP, permissions: 'camera=(), microphone=(self), geolocation=(), payment=()' });
+    securityHeaders(res, { csp: LAN_CSP, permissions: 'camera=(), microphone=(self), geolocation=(self), payment=()' });
     if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405, { Allow: 'GET, HEAD' }); return void res.end(); }
     serveStatic(lanFiles, req, res);
   });

@@ -28,6 +28,7 @@ export const LAN_ROUTES = {
   '/touchpad.js': 'web/touchpad.js',
   '/windows.js': 'web/windows.js',
   '/monitor.js': 'web/monitor.js',
+  '/place.js': 'web/place.js',
   '/listen.js': 'web/listen.js',
   '/awake.js': 'web/awake.js',
   '/notifs.js': 'web/notifs.js',

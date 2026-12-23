@@ -301,7 +301,7 @@ export function validateAction(a, { inMulti = false } = {}) {
         const p = a.place;
         if (!isObj(p) || !Number.isFinite(p.lat) || !Number.isFinite(p.lon) || Math.abs(p.lat) > 90 || Math.abs(p.lon) > 180) throw new ActionError('Elige una ciudad para el clima');
         const round = (v) => Math.round(v * 100) / 100;
-        return { type: 'stat', metric: 'weather', place: { name: str(p.name, 60, 'la ciudad'), lat: round(p.lat), lon: round(p.lon) } };
+        return { type: 'stat', metric: 'weather', place: { name: str(p.name, 60, 'la ciudad'), lat: round(p.lat), lon: round(p.lon), ...(p.here === true ? { here: true } : {}) } };
       }
       if (a.metric === 'ha') {
         if (!ENTITY_RE.test(a.entity ?? '')) throw new ActionError('Elige qué dispositivo o sensor mostrar (por ejemplo sensor.temperatura)');

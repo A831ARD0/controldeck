@@ -4,6 +4,7 @@
 
 import { h, segmented, openSheet, field, toast } from './ui.js';
 import { icon } from './icons.js';
+import { HERE_HINT } from './place.js';
 import { createWidget, createSpark } from './widgets.js';
 
 const KEEP = 60; // lecturas que guarda cada gráfica (unos 2 minutos)
@@ -38,7 +39,7 @@ function meter() {
 }
 
 // hooks.data(tecla): datos para las tarjetas compartidas; hooks.media(tecla, orden); hooks.city():
-// ciudad del clima; hooks.setCity(ciudad); hooks.findPlace(texto).
+// ciudad del clima; hooks.setCity(ciudad); hooks.findPlace(texto); hooks.myPlace().
 export function createMonitorPanel({ conns, hooks }) {
   let key = null;
   let visible = false;
@@ -66,7 +67,7 @@ export function createMonitorPanel({ conns, hooks }) {
     if (!place) {
       weather = null;
       weatherSlot.replaceChildren(h('button', { type: 'button', class: 'key key-widget mon-card mon-city', onclick: pickCity },
-        icon('sun', { size: 34 }), h('span', { class: 'label' }, 'Clima'), h('span', { class: 'hint' }, 'Toca para elegir tu ciudad')));
+        icon('sun', { size: 34 }), h('span', { class: 'label' }, 'Clima'), h('span', { class: 'hint' }, 'Toca para elegir tu ciudad o usar tu ubicación')));
       return;
     }
     weather = shared('weather', 'large', '#ffb224', 'Clima', { place });
@@ -86,9 +87,13 @@ export function createMonitorPanel({ conns, hooks }) {
           : [h('span', { class: 'hint' }, 'No encontré esa ciudad.')]));
       } catch (e) { results.replaceChildren(h('span', { class: 'form-error' }, e.message)); }
     };
+    const useMine = async () => {
+      results.replaceChildren(h('span', { class: 'hint' }, 'Buscando tu ubicación…'));
+      try { hooks.setCity(await hooks.myPlace()); buildWeather(); sheet.close(); } catch (e) { results.replaceChildren(h('span', { class: 'form-error' }, e.message)); }
+    };
     input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); search(); } });
-    const sheet = openSheet([field('Ciudad', input, 'Se consulta en open-meteo.com desde la computadora principal. No se usa la ubicación de la tablet.'),
-      h('div', { class: 'actions' }, h('button', { class: 'btn primary', onclick: search }, icon('search', { size: 16 }), 'Buscar')), results], { title: 'Ciudad del clima' });
+    const sheet = openSheet([field('Ciudad', input, HERE_HINT),
+      h('div', { class: 'actions' }, h('button', { class: 'btn', onclick: useMine }, icon('pin', { size: 16 }), 'Usar mi ubicación'), h('button', { class: 'btn primary', onclick: search }, icon('search', { size: 16 }), 'Buscar')), results], { title: 'Ciudad del clima' });
     setTimeout(() => input.focus(), 50);
   }
 
@@ -105,7 +110,25 @@ export function createMonitorPanel({ conns, hooks }) {
     volTimer = setTimeout(() => conns.setVolume({ target: targetId() }, Number(slider.value))
       .then((rs) => { for (const r of rs) if (!r.ok) toast(r.error, true); }).catch((e) => toast(e.message, true)), 120);
   });
-  vol.el.firstChild.append(slider);
+  // Silencia sin mover la barra: al quitarlo, el volumen sigue donde estaba.
+  const muteBtn = h('button', { type: 'button', class: 'mon-mute', 'aria-pressed': 'false' });
+  let muted = null;
+  let muteHold = 0;
+  function paintMute(on) {
+    if (on === muted) return;
+    muted = on;
+    muteBtn.setAttribute('aria-pressed', String(on));
+    muteBtn.setAttribute('aria-label', on ? 'Quitar el silencio de la computadora' : 'Silenciar la computadora');
+    muteBtn.replaceChildren(icon(on ? 'volume-off' : 'volume', { size: 20 }));
+    vol.el.classList.toggle('is-muted', on);
+  }
+  muteBtn.addEventListener('click', () => {
+    muteHold = Date.now() + 2500;
+    paintMute(!muted);
+    hooks.media({ id: 'mon-mute', label: 'Silencio', target: targetId() }, 'mute');
+  });
+  paintMute(false);
+  vol.el.firstChild.append(h('span', { class: 'mon-volrow' }, muteBtn, slider));
 
   // --- Computadora ---
   const cpu = card('cpu', { size: 'large', color: '#30a46c', title: 'Procesador', iconName: 'gauge' });
@@ -232,9 +255,11 @@ export function createMonitorPanel({ conns, hooks }) {
     music.update();
     clock.update();
     weather?.update();
-    const v = key ? conns.stateFor(targetId())?.state?.volume : null;
+    const state = key ? conns.stateFor(targetId())?.state : null;
+    const v = state?.volume ?? null;
+    if (Date.now() > muteHold) paintMute(state?.muted === true);
     vol.el.hidden = v == null;
-    if (v != null && Date.now() > hold) { slider.value = String(v); setText(vol.value, `${v} %`); }
+    if (v != null && Date.now() > hold) { slider.value = String(v); setText(vol.value, muted ? 'Silencio' : `${v} %`); }
   }
 
   function setKey(k) {

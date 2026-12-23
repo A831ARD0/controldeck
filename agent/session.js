@@ -7,7 +7,8 @@ import { localMacs } from './wol.js';
 
 const AUTH_TIMEOUT_MS = 15_000;
 const PAIR_TIMEOUT_MS = 130_000;
-const MAX_MSGS_PER_SEC = 60;
+const MAX_MSGS_PER_SEC = 60; // antes de entrar
+const MAX_MSGS_READY = 150; // el touchpad y las confirmaciones del sonido van seguidos
 const PRE_AUTH_MAX_BYTES = 8 * 1024;
 
 export function handleConnection(ws, ip, ctx) {
@@ -192,7 +193,7 @@ export function handleConnection(ws, ip, ctx) {
   ws.on('message', (data, isBinary) => {
     const now = Date.now();
     if (now - msgWindow > 1000) { msgWindow = now; msgCount = 0; }
-    if (++msgCount > MAX_MSGS_PER_SEC) return fail('rate-limited', 'Demasiados mensajes', 4008);
+    if (++msgCount > (state === 'ready' ? MAX_MSGS_READY : MAX_MSGS_PER_SEC)) return fail('rate-limited', 'Demasiados mensajes', 4008);
     if (isBinary) return fail('protocol', 'Solo se aceptan mensajes de texto');
     if (state !== 'ready' && data.length > PRE_AUTH_MAX_BYTES) return fail('protocol', 'Mensaje demasiado grande', 1009);
     let msg;

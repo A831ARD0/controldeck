@@ -16,7 +16,7 @@ import { startAgent } from '../agent/index.js';
 import { createMockDriver } from '../agent/drivers/mock.js';
 import { createMacDriver, _scripts } from '../agent/drivers/mac.js';
 import { createListen } from '../agent/listen.js';
-import { packSound, unpackSound, newSoundState } from '../shared/sound.js';
+import { packSound, unpackSound, newSoundState, createSmoother } from '../shared/sound.js';
 
 const proto = createProtocol(nacl);
 const ID = 'aa-bb-cc-00-11-22';
@@ -151,14 +151,54 @@ test('escuchar: con la red lenta comprime, luego salta sonido y se recupera al c
   const got = [];
   const s = { buffered: 0, send() {}, sendBytes: (b) => got.push(b) };
   l.add(s, { bin: true });
-  for (let i = 0; i < 40; i++) cap.onPacket(48000, Buffer.alloc(3840));
-  assert.equal(got.length, 25, 'no se atora más de medio segundo');
-  assert.equal(got[0][0], 0); assert.equal(got.at(-1)[0], 1);
-  l.ack(s, 999); l.ack(s, 25);
+  for (let i = 0; i < 60; i++) cap.onPacket(48000, Buffer.alloc(3840));
+  assert.equal(got.length, 45, 'no se atora más de un segundo');
+  assert.equal(got[0][0], 0); assert.equal(got[35][0], 0, 'un hueco corto no comprime'); assert.equal(got.at(-1)[0], 1);
+  l.ack(s, 999); l.ack(s, 45);
   cap.onPacket(48000, Buffer.alloc(3840));
-  assert.equal(got.length, 26);
-  assert.equal(unpackSound(got.at(-1)).n, 26);
+  assert.equal(got.length, 46);
+  assert.equal(unpackSound(got.at(-1)).n, 46);
   l.close();
+});
+
+// Reproduce un tono con una red simulada y mide cortes, saltos bruscos y reserva.
+function simulate({ low, rate = 44100, outRate = 44100, seconds = 240, gap, drift = 1 }) {
+  const s = createSmoother({ outRate, low });
+  const frames = 1024, long = frames / rate;
+  let seed = 7;
+  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  let blocked = 0, nextGap = 0.5, end = 0, prev = 0, jump = 0, late = 0, aheadSum = 0, count = 0;
+  for (let n = 1; n * long < seconds; n++) {
+    const sent = n * long;
+    if (sent > nextGap) { blocked = sent + gap(rnd); nextGap = blocked + 0.3 + rnd() * 1.5; }
+    const now = Math.max(sent, blocked) * drift;
+    const left = Float32Array.from({ length: frames }, (_, i) => 0.5 * Math.sin((2 * Math.PI * 440 * ((n - 1) * frames + i)) / rate));
+    const before = s.cuts;
+    const r = s.push({ n, rate, frames, left, right: left }, now);
+    if (!r) continue;
+    if (s.cuts === before && end) assert.ok(Math.abs(r.at - end) < 1e-6, 'sin huecos ni encimes');
+    end = r.at + r.left.length / outRate;
+    for (const x of r.left) { if (s.cuts === before) jump = Math.max(jump, Math.abs(x - prev)); prev = x; }
+    if (sent > seconds / 2) { late += s.cuts - before; aheadSum += r.at - now; count++; }
+  }
+  return { cuts: s.cuts, late, jump, ahead: aheadSum / count };
+}
+
+test('escuchar: el sonido es continuo y se adapta a una red irregular', () => {
+  const step = (2 * Math.PI * 440 * 0.5) / 44100;
+  const calm = simulate({ gap: () => 0.02 });
+  assert.equal(calm.cuts, 0);
+  assert.ok(calm.ahead < 0.14, `la reserva que sobra se va: ${calm.ahead}`);
+  assert.ok(calm.jump < step * 1.1, 'sin saltos bruscos');
+  // Como el Wi-Fi medido en un iPhone: casi siempre 140 ms sin nada, a veces 300.
+  const wifi = (rnd) => (rnd() < 0.8 ? 0.06 + rnd() * 0.08 : 0.15 + rnd() * 0.15);
+  for (const low of [false, true]) {
+    const r = simulate({ low, gap: wifi });
+    assert.ok(r.late <= 3, `cortes en 2 minutos: ${r.late}`);
+    assert.ok(r.ahead < 0.5 && r.jump < step * 3);
+  }
+  // Relojes que no van exactamente igual y otra frecuencia de salida.
+  for (const drift of [0.9997, 1.0003]) assert.ok(simulate({ drift, rate: 48000, gap: () => 0.02 }).cuts <= 1);
 });
 
 test('escuchar: sigue al cambiar de salida, avisa si falla y no acumula atraso', async () => {

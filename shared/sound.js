@@ -80,3 +80,104 @@ export function unpackSound(bytes) {
   }
   return { n: v.getUint32(4, true), at: v.getFloat64(8, true), rate, frames, left, right };
 }
+
+// Une los trozos en un sonido continuo. Guarda una reserva para aguantar los huecos de la red: crece
+// con cada corte, según cuánto faltó, y se achica sola cuando sobra, yendo apenas más rápido (0.6 %, no se nota) en vez de
+// quitar pedazos. refill: con cuánto se empieza; margin: lo que debe sobrar en el peor momento.
+const NORMAL = { refill: 0.2, maxRefill: 0.7, margin: 0.1, maxMargin: 0.4 };
+const LOW = { refill: 0.1, maxRefill: 0.45, margin: 0.04, maxMargin: 0.14 };
+const WINDOW_S = 2;
+const WINDOWS = 45; // recuerda los tirones de los últimos 90 s
+const CALM_S = 180;
+const EXTRA_S = 0.04;
+const FAST = 1.006;
+const SLOW = 0.996;
+const BLEND_S = 0.006;
+
+export function createSmoother({ outRate, low = false }) {
+  const mode = low ? LOW : NORMAL;
+  let next = 0; // cuadro de salida donde sigue el sonido (0: hay que empezar)
+  let started = false;
+  let hist = [new Float32Array(3), new Float32Array(3)]; // últimas muestras, para unir los trozos
+  let pos = 1;
+  let last = [0, 0];
+  let lastN = 0;
+  let speed = 1;
+  let { refill, margin } = mode;
+  let mins = [];
+  let min = Infinity;
+  let windowAt = 0;
+  let cutAt = 0;
+  let calmAt = 0;
+  let debt = 0; // segundos por saltar
+  let cuts = 0;
+
+  function review(now) {
+    if (now - windowAt < WINDOW_S) return;
+    windowAt = now;
+    if (min < Infinity) mins.push(min);
+    if (mins.length > WINDOWS) mins.shift();
+    min = Infinity;
+    if (now - Math.max(cutAt, calmAt) > CALM_S) { calmAt = now; margin = Math.max(mode.margin, margin * 0.8); refill = Math.max(mode.refill, refill * 0.8); }
+    const spare = mins.length ? Math.min(...mins) - margin : 0;
+    const recent = mins.length ? Math.min(...mins.slice(-3)) : margin;
+    speed = mins.length >= 5 && spare > 0.02 ? FAST : recent < margin * 0.4 ? SLOW : 1;
+  }
+
+  return {
+    get cuts() { return cuts; },
+    // Devuelve { at (segundos), left, right } ya en la frecuencia de salida, o null si se descarta.
+    push(p, now) {
+      let ahead = next / outRate - now;
+      let blend = p.n > 0 && lastN > 0 && p.n !== lastN + 1; // la computadora se saltó sonido
+      lastN = p.n;
+      if (!started || ahead < 0.005) {
+        if (started) {
+          const late = Math.min(1, Math.max(0, -ahead)) + EXTRA_S;
+          cuts++; cutAt = now; mins = []; min = Infinity; speed = 1;
+          refill = Math.min(mode.maxRefill, refill + late);
+          margin = Math.min(mode.maxMargin, margin + late);
+        } else { windowAt = calmAt = now; }
+        started = true;
+        next = Math.ceil((now + refill) * outRate);
+        ahead = refill;
+        last = [0, 0]; // empieza desde silencio
+        blend = true; debt = 0;
+      }
+      // Llegó mucho junto después de un atasco: se salta de una vez hasta la reserva normal.
+      if (!debt && ahead > mode.maxRefill + 0.3) debt = ahead - refill;
+      if (debt > 0) {
+        debt -= p.frames / p.rate;
+        if (debt > 0) return null;
+        debt = 0; blend = true;
+      }
+      min = Math.min(min, ahead);
+      review(now);
+
+      const step = (p.rate / outRate) * speed;
+      const size = 3 + p.frames;
+      const count = Math.max(0, Math.ceil((size - 2 - pos) / step));
+      const out = [p.left, p.right].map((x, ch) => {
+        const src = new Float32Array(size);
+        src.set(hist[ch]); src.set(x, 3);
+        hist[ch] = src.slice(size - 3);
+        const y = new Float32Array(count);
+        for (let i = 0; i < count; i++) {
+          const at = pos + i * step;
+          const k = Math.floor(at);
+          const t = at - k;
+          const a = src[k - 1], b = src[k], c = src[k + 1], d = src[k + 2];
+          y[i] = t === 0 ? b : b + 0.5 * t * (c - a + t * (2 * a - 5 * b + 4 * c - d + t * (3 * (b - c) + d - a)));
+        }
+        if (blend) { const n = Math.min(count, Math.round(BLEND_S * outRate)); for (let i = 0; i < n; i++) y[i] = last[ch] + (y[i] - last[ch]) * (i / n); }
+        if (count) last[ch] = y[count - 1];
+        return y;
+      });
+      pos += count * step - (size - 3);
+      if (!count) return null;
+      const at = next / outRate;
+      next += count;
+      return { at, left: out[0], right: out[1] };
+    },
+  };
+}

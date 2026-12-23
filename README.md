@@ -162,12 +162,12 @@ Los datos en vivo que no son de tamaño Normal se ven como tarjeta (listas en **
 | Tarjeta | Qué muestra |
 | --- | --- |
 | Música | Portada, canción, avance y controles. Solo en Mac, con Música o Spotify. |
-| Clima | Temperatura actual y los próximos 3 días de la ciudad que elijas. |
+| Clima | Temperatura actual y los próximos 3 días de la ciudad que elijas o de tu ubicación. |
 | Procesador y memoria | Gráfica de los últimos minutos. |
 | Hora | Reloj con la fecha. |
 | Calendario | Próximos eventos. Al tocarla se abre la lista, con **Entrar** para las reuniones por videollamada. |
 
-**Qué sale a internet:** solo lo que uses. Las [integraciones](#integraciones) hablan directo con cada servicio desde tu computadora. La tarjeta de clima consulta [Open-Meteo](https://open-meteo.com/) (datos con licencia CC BY 4.0; gratis para uso no comercial) desde la computadora principal, con el nombre de la ciudad al buscarla y sus coordenadas redondeadas a 1 km. La de música baja la portada del servidor de imágenes de Spotify cuando suena Spotify.
+**Qué sale a internet:** solo lo que uses. Las [integraciones](#integraciones) hablan directo con cada servicio desde tu computadora. La tarjeta de clima consulta [Open-Meteo](https://open-meteo.com/) (datos con licencia CC BY 4.0; gratis para uso no comercial) desde la computadora principal, con el nombre de la ciudad al buscarla y sus coordenadas redondeadas a 1 km. **Usar mi ubicación** es opcional: la redondea en la tablet antes de mandarla, y necesita abrir ControlDeck por su dirección segura (https, ver [Tailscale](#opcional-usarlo-con-tailscale-fuera-de-casa-y-con-https)). La de música baja la portada del servidor de imágenes de Spotify cuando suena Spotify.
 
 ## Integraciones
 
@@ -243,7 +243,7 @@ En Mac necesita el permiso de Accesibilidad. Para las pestañas, la primera vez 
 
 ## Monitoreo
 
-La pestaña **Monitoreo**, junto a Ventanas, es un tablero para dejar a la vista: la canción que suena con sus controles, la hora, el clima, el volumen deslizable y cómo va la computadora.
+La pestaña **Monitoreo**, junto a Ventanas, es un tablero para dejar a la vista: la canción que suena con sus controles, la hora, el clima, el volumen deslizable con su botón de silencio y cómo va la computadora.
 
 - **Procesador** (total y por núcleo), **memoria**, **gráficos**, **red** (bajada y subida), **disco** y **batería**, con gráfica de los últimos 2 minutos donde aplica.
 - **Apps que más usan** el procesador, con su memoria. El porcentaje es de toda la computadora, no de un núcleo.
@@ -263,10 +263,10 @@ Dos teclas para el sonido de la Mac, en **+ Agregar → Multimedia**:
 - Tenerlos en los dos aparatos a la vez depende de que los audífonos admitan dos conexiones.
 - Mientras una app usa el micrófono de unos audífonos Bluetooth, el sonido baja de calidad. Es normal en todos.
 
-**Escuchar aquí** manda el sonido de la Mac a la tablet o al teléfono, y de ahí a los audífonos que tenga conectados. La Mac se queda en silencio mientras tanto. Se apaga con la misma tecla o con el botón de audífonos de arriba.
+**Escuchar aquí** manda el sonido de la Mac a la tablet o al teléfono, y de ahí a los audífonos que tenga conectados. La Mac se queda en silencio mientras tanto. Se prende y se apaga con el botón de audífonos de arriba, junto a la campana, o con una tecla.
 
-- Sirve para música. Llega con cerca de medio segundo de retraso, así que en videos y llamadas se nota; la tecla muestra cuánto es. Si la red va lenta, el sonido se comprime solo para no atrasarse más. No manda el micrófono.
-- La tecla tiene dos opciones al editarla: **Intentar seguir con la pantalla bloqueada** y **Menos retraso (puede cortarse más)**. Con la segunda, en iPhone y iPad no suena si el modo silencio está activado.
+- Sirve para música. Llega con cerca de medio segundo de retraso, así que en videos y llamadas se nota; el botón y la tecla muestran cuánto es. Si la red va lenta, el sonido se comprime solo para no atrasarse más. No manda el micrófono.
+- Tiene dos opciones, en **Ajustes → Escuchar aquí** para el botón de arriba y al editarla para la tecla: **Intentar seguir con la pantalla bloqueada** y **Menos retraso (puede cortarse más)**. Con la segunda, en iPhone y iPad no suena si el modo silencio está activado.
 - Sin la primera opción, deja ControlDeck a la vista: al bloquear la pantalla o cambiar de app, el sonido se puede cortar.
 - Necesita macOS 14.4 o posterior y la app instalada (no funciona con `npm start`). La primera vez macOS pide permiso para grabar el audio del sistema; si no se da, llega en silencio.
 - Se apaga en el panel con el permiso "Escuchar en la tablet el sonido de esta computadora".

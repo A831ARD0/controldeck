@@ -11,6 +11,7 @@ import { createWindowsPanel } from './windows.js';
 import { createMonitorPanel } from './monitor.js';
 import { createListener } from './listen.js';
 import { weatherLook } from './widgets.js';
+import { locate, createHere } from './place.js';
 import { matchVoice } from './voice.js';
 import { createKeepAwake } from './awake.js';
 import { createNotifCenter } from './notifs.js';
@@ -53,7 +54,7 @@ let settingsAgents = null;
 const startedAt = Date.now();
 
 const conns = createConnections({
-  onChange: () => { listener?.sync(); for (const p of PANELS) p.panel.sync(); renderDock(); syncPairing(); renderSettingsAgents(); renderOffline(); refreshHints(); followApp(); updateLive(); },
+  onChange: () => { listener?.sync(); for (const p of PANELS) p.panel.sync(); renderDock(); syncPairing(); renderSettingsAgents(); renderOffline(); renderListenBtn(); refreshHints(); followApp(); updateLive(); },
   onDeck: (d) => { const first = !deck; remember(deck, d); deck = d; render(); if (first) followApp(); syncWants(); },
   onToast: toast,
   onNotifs: (key, items, badges, initial) => notifCenter?.receive(key, items, badges, initial),
@@ -63,14 +64,36 @@ const conns = createConnections({
 });
 let notifCenter = null;
 
-// Sonido de una computadora en esta tablet. El botón de arriba lo apaga desde cualquier página.
+// Sonido de una computadora en esta tablet. El botón de arriba lo prende y lo apaga desde cualquier página.
 const listener = createListener({ conns, onError: (m) => toast(m, true), onChange: () => {
-  els.listen.hidden = !listener.active;
+  renderListenBtn();
   syncWakeLock();
   updateLive();
 } });
-els.listen.append(icon('phones'));
-els.listen.addEventListener('click', () => listener.stop());
+const listenDelay = h('span');
+els.listen.append(icon('phones'), listenDelay);
+els.listen.addEventListener('click', () => { haptic(10); toggleListen({ target: 'focus', action: listenOptions() }); });
+
+// Opciones del botón de arriba: las de Ajustes y, si no se han tocado, las de la primera tecla "Escuchar aquí".
+function listenOptions() {
+  const a = prefs.listen ?? deck?.pages.flatMap((p) => p.buttons).find((b) => b.action?.type === 'listen')?.action;
+  return { background: a?.background === true, low: a?.low === true };
+}
+// Al cambiarlas mientras suena, se vuelve a empezar con las nuevas.
+function setListenOptions(change) {
+  prefs.listen = { ...listenOptions(), ...change };
+  applyPrefs();
+  const key = listener.key;
+  if (key) { listener.stop(); listener.start(key, prefs.listen); }
+}
+function renderListenBtn() {
+  if (!listener) return;
+  const on = listener.active;
+  els.listen.hidden = !on && !conns.listenAgent('focus');
+  els.listen.setAttribute('aria-pressed', String(on));
+  els.listen.setAttribute('aria-label', on ? 'Dejar de escuchar la Mac' : 'Escuchar aquí el sonido de la Mac');
+  listenDelay.textContent = on && listener.delay ? `${listener.delay} ms` : '';
+}
 
 const currentPage = () => deck ? (deck.pages.find((p) => p.id === pageId) ?? deck.pages[0]) : null;
 
@@ -83,6 +106,7 @@ PANELS = [
     city: () => prefs.city ?? deck?.pages.flatMap((p) => p.buttons).find((b) => b.action?.metric === 'weather')?.action.place ?? null,
     setCity: (city) => { prefs.city = city; applyPrefs(); },
     findPlace: async (query) => (await conns.askHome({ k: 'weather.find', query })).places,
+    myPlace,
   } }) },
 ];
 notifCenter = createNotifCenter({ conns, button: $('notif-btn'), mode: () => prefs.notifs });
@@ -395,7 +419,16 @@ function artFor(key, t) {
 
 // Clima por ciudad. La computadora guarda la respuesta 15 minutos; si falla se reintenta en 1.
 const weathers = new Map();
-function weatherFor(place) {
+const here = createHere({ allowed: () => prefs.here === true, onChange: () => updateLive() });
+async function myPlace() {
+  const p = await locate();
+  here.set(p);
+  prefs.here = true;
+  applyPrefs();
+  return p;
+}
+function weatherFor(saved) {
+  const place = here.resolve(saved);
   const id = `${place.lat},${place.lon}`;
   let w = weathers.get(id);
   if (!w) weathers.set(id, w = { data: null, next: 0, error: false });
@@ -624,7 +657,7 @@ async function mutateDeck(fn) {
   await conns.saveDeck(next);
 }
 
-const editorContext = () => ({ agents: conns.list(), osFor, findPlace: async (query) => (await conns.askHome({ k: 'weather.find', query })).places, options: (list, target) => conns.integOptions(list, target) });
+const editorContext = () => ({ agents: conns.list(), osFor, findPlace: async (query) => (await conns.askHome({ k: 'weather.find', query })).places, myPlace, options: (list, target) => conns.integOptions(list, target) });
 
 function addButton(page) {
   openAddSheet({
@@ -888,6 +921,10 @@ function openSettings() {
   const awake = segmented([['on', 'Sí'], ['off', 'No']], prefs.keepAwake ? 'on' : 'off', (v) => { prefs.keepAwake = v === 'on'; applyPrefs(); syncWakeLock(); });
   const notifMode = segmented([['banner', 'Aviso discreto'], ['count', 'Solo contador'], ['off', 'Apagadas']], prefs.notifs, (v) => { prefs.notifs = v; applyPrefs(); notifCenter.refresh(); if (v !== 'banner') notifCenter.hideBanner(); });
 
+  const yesNo = (on, set) => segmented([['on', 'Sí'], ['off', 'No']], on ? 'on' : 'off', (v) => set(v === 'on'));
+  const listenBg = yesNo(listenOptions().background, (background) => setListenOptions({ background }));
+  const listenLow = yesNo(listenOptions().low, (low) => setListenOptions({ low }));
+
   settingsAgents = h('ul', { class: 'list' });
   const sheet = openSheet([
     h('div', { class: 'section-title' }, 'Apariencia'),
@@ -899,6 +936,11 @@ function openSettings() {
     field('Mantener la pantalla encendida', awake.element, 'Mientras ControlDeck esté abierto y a la vista, la tablet no se apaga sola.'),
     field('Notificaciones de las computadoras', notifMode.element, 'Aviso discreto: una línea arriba que se va sola, sin sonido. Solo contador: únicamente el número en la campana.'),
     field('Cambiar de página según la app', auto.element, 'Si una página tiene apps asociadas (se editan tocando su nombre en modo edición), se abre sola cuando esa app pasa al frente.'),
+
+    h('div', { class: 'section-title' }, 'Escuchar aquí'),
+    h('p', { class: 'hint' }, 'El botón de audífonos de arriba manda el sonido de la Mac a esta tablet o teléfono. Mientras suena, muestra el retraso.'),
+    field('Seguir con la pantalla bloqueada', listenBg.element, 'Lo intenta; no todos los dispositivos lo permiten.'),
+    field('Menos retraso', listenLow.element, 'Puede cortarse más. En iPhone y iPad no suena si el modo silencio está activado.'),
 
     h('div', { class: 'section-title' }, 'Computadoras'),
     settingsAgents,

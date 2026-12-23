@@ -487,6 +487,9 @@ button { font: inherit; color: inherit; }
 
 /* ---------- Notificaciones ---------- */
 
+.tool.listen[aria-pressed="true"] { display: flex; align-items: center; justify-content: center; gap: 6px; width: auto; min-width: 44px; padding: 0 11px; }
+.tool.listen span { font: 700 12px/1 var(--font); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.tool.listen span:empty { display: none; }
 .tool.bell { position: relative; }
 .tool[hidden] { display: none; }
 .bell-count { position: absolute; top: -4px; right: -4px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 99px; background: var(--accent); color: #fff; font: 700 11px/18px var(--font); text-align: center; box-shadow: 0 0 0 2px var(--bg); }
@@ -683,7 +686,11 @@ a.btn { text-decoration: none; }
 .mon-meter i { display: block; height: 100%; border-radius: 6px; background: var(--c); transition: width .4s ease; }
 .mon-meter[data-level="mid"] i { background: var(--warn); }
 .mon-meter[data-level="high"] i { background: var(--danger); }
-.mon-volume .vol { margin-top: auto; }
+.mon-volrow { display: flex; align-items: center; gap: 10px; margin-top: auto; }
+.mon-volrow .vol { flex: 1; min-width: 0; }
+.mon-mute { flex: none; width: 44px; height: 44px; border: 0; border-radius: 14px; display: grid; place-items: center; cursor: pointer; color: var(--ink); background: color-mix(in oklab, var(--ink) 9%, transparent); }
+.mon-mute[aria-pressed="true"] { background: var(--danger); color: #fff; }
+.mon-volume.is-muted .vol { opacity: .45; }
 .mon-applist { list-style: none; margin: 4px 0 0; padding: 0; flex: 1; display: flex; flex-direction: column; justify-content: space-between; min-height: 0; }
 .mon-applist li { display: grid; grid-template-columns: minmax(0, 1fr) auto 62px; column-gap: 8px; align-items: baseline; font-size: 14px; font-variant-numeric: tabular-nums; }
 .mon-applist .n { font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
